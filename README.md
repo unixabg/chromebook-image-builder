@@ -39,6 +39,35 @@ Proposed order (see `configs/systems.conf`):
 in progress there). Every listed system can be built from the workflow
 form; nothing builds automatically.
 
+Images are Debian only (forky by default, trixie selectable), as in
+velvet-os/imagebuilder. The `ubuntu-*` names in `configs/systems.conf` are
+GitHub's build machines, not the image's operating system.
+
+## Testing an image
+
+1. Run **Actions → Build velvet-os test image** and download the artifact
+   from the run page (`<system>-<arch>-<release>-<date>-ib<commit>.zip`).
+2. Unzip it and check the image:
+   ```bash
+   unzip <name>.zip
+   sha256sum -c <name>.img.xz.sha256
+   cat <name>.manifest.txt
+   ```
+3. Write it to a USB stick or SD card of at least 4 GB (check the device
+   with `lsblk` first - everything on it is overwritten):
+   ```bash
+   xzcat <name>.img.xz | sudo dd of=/dev/sdX bs=4M status=progress conv=fsync
+   ```
+4. Boot it (Ctrl+U at the developer mode screen on ARM Chromebooks).
+   Login: `linux`, password `changeme`.
+
+If the kernel starts but stops at an `(initramfs)` prompt with USB
+`error -71` messages, Linux could not talk to that drive even though the
+firmware booted from it - try another USB stick, port or an SD card.
+Large USB 3 sticks are the usual suspects. See velvet-os's readme for each
+system (`systems/<system>/readme.md` in velvet-os/imagebuilder) for
+supported devices and known issues.
+
 ## License
 
 GPL-3.0, as velvet-os imagebuilder and chromebook-kernel-builder.
