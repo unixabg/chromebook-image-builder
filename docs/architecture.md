@@ -1,0 +1,99 @@
+# Architecture (proposal for discussion)
+
+This describes how chromebook-image-builder could build velvet-os test
+images in GitHub Actions. Everything here is open to change; the open
+questions at the end are the decisions still to make.
+
+## How velvet-os builds an image today
+
+velvet-os/imagebuilder is a set of shell scripts, run as root on a machine
+of the target architecture:
+
+```
+scripts/prepare.sh                                  # install debootstrap, btrfs-progs, vboot tools
+scripts/get-files.sh   <system> <arch> <release>    # download kernel and boot files
+scripts/create-fs.sh   <system> <arch> <release>    # debootstrap + chroot stages -> root fs
+scripts/create-image.sh <system> <arch> <release>   # partition a loop image, copy fs, install boot
+```
+
+- Per-system settings live in `systems/<system>/` (arch, partition layout,
+  `get-files.sh`, extra files, post-install script).
+- `systems/<system>/get-files.sh` downloads the kernel tarball from
+  hexdump0815's kernel release pages (e.g. kukui: `6.18.66-stb-cbm+` from
+  linux-mainline-mediatek-mt81xx-kernel).
+- Work and output directories are fixed under `/compile/local/`; the image
+  is `/compile/local/imagebuilder-diskimage/<system>-<arch>-<release>.img`
+  (3892M with btrfs root, 5940M otherwise, or `IMAGESIZE`).
+- `create-image.sh` attaches the image to `/dev/loop0`.
+- Each step refuses to run if its work directory already exists, so every
+  build starts from a clean machine - which is what a GitHub runner is.
+
+## Proposed design
+
+```
+workflow_dispatch (system, release, imagebuilder ref)
+        |
+        v
+  runner matching the system's arch (configs/systems.conf)
+        |
+        |  1. checkout this repo
+        |  2. clone velvet-os/imagebuilder at the chosen ref (default: main)
+        |  3. sudo scripts/prepare.sh
+        |  4. sudo scripts/get-files.sh   <system> <arch> <release>
+        |  5. sudo scripts/create-fs.sh   <system> <arch> <release>
+        |  6. sudo scripts/create-image.sh <system> <arch> <release>
+        |  7. compress the image (xz), write sha256
+        v
+  workflow artifact  -->  (later) GitHub release marked as test image
+```
+
+Principles:
+
+1. **Drive the imagebuilder, do not fork it.** The workflow calls its scripts
+   as they are. Anything that has to change for CI (see open questions)
+   goes upstream as a small, optional change rather than a patch kept here.
+2. **One system per run** to start with; a matrix over several systems
+   later.
+3. **Native runners.** aarch64 systems build on `ubuntu-24.04-arm`, x86_64 on
+   `ubuntu-24.04`. The imagebuilder checks that the host can run the target
+   arch, so no cross-building inside the chroot.
+4. **Record what went in.** Each image records the imagebuilder commit, the
+   kernel version and the Debian release, in the artifact name and a
+   small manifest next to the image.
+5. **Test images only.** Releases (once enabled) are marked prerelease /
+   test image, never as official velvet-os releases.
+
+## Kernels
+
+Stage 1: the kernels the imagebuilder already fetches (hexdump0815's
+releases) - no changes needed.
+
+Stage 2 (optional): use chromebook-kernel-builder releases instead, e.g.
+for testing a newer kernel. Their tarballs hold the same files
+(`/boot/Image-<kver>` or `zImage-<kver>`, `dtb-<kver>/`, `vmlinux.kpart-<kver>`,
+`/lib/modules/<kver>`), so only the download URL in `get-files.sh` differs.
+This needs a way to pass a kernel URL to the imagebuilder (open question 4).
+
+## Open questions
+
+1. **Debian release:** forky (like hexdump0815's own test images) or trixie
+   (currently "recommended" in the imagebuilder)? Or both, selectable?
+2. **Where images are published:** GitHub releases here, or in
+   velvet-os/imagebuilder-testimages, where velvet-os test images are
+   published today? Files are limited to 2 GiB each, so images are xz
+   compressed.
+3. **`/dev/loop0`:** `create-image.sh` uses `/dev/loop0` directly. On a
+   GitHub runner loop0 may already be in use. Options: free it in the
+   workflow if possible, or an optional upstream change to use
+   `losetup --find --show`.
+4. **Kernel override:** an optional variable (e.g. `KERNEL_TARBALL_URL`) read
+   by `get-files.sh` would let these builds test other kernels without
+   changing the default behaviour.
+5. **imagebuilder.conf:** which settings hexdump0815 uses for his test
+   images (user name, `PARTUUID_ROOT`, root fs, image size).
+6. **32-bit (armv7l):** GitHub's arm64 runners may not run 32-bit ARM code.
+   The imagebuilder accepts armv7l on an aarch64 host, so the question is
+   whether the runner's CPU supports it, or whether qemu emulation on an
+   x86 runner is needed - which the imagebuilder's arch check would refuse.
+7. **Name and home:** chromebook-image-builder for now; it can be renamed
+   when it moves under velvet-os.
