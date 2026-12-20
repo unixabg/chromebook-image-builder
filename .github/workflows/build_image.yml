@@ -120,6 +120,10 @@ jobs:
             echo "ERROR: systems/${SYSTEM} not in imagebuilder at $REF"
             exit 1
           fi
+          # The imagebuilder copies files from its tree into the image, so
+          # it requires every file to be owned by root (get-files.sh checks
+          # this). The clone above is owned by the runner user.
+          sudo chown -R root:root imagebuilder
 
       # create-image.sh attaches the image to /dev/loop0 directly
       # (docs/architecture.md, open question 3) - show what the runner
