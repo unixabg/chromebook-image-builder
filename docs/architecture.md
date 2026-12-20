@@ -92,11 +92,13 @@ Numbered as first proposed, so they can be referred to in discussion.
    velvet-os/imagebuilder-testimages, where velvet-os test images are
    published today? Files are limited to 2 GiB each, so images are xz
    compressed. Until then, images are workflow artifacts, kept 35 days.
-3. **`/dev/loop0` - closed for now:** `create-image.sh` uses `/dev/loop0`
-   directly. It was free on the `ubuntu-24.04-arm` runner for the first
-   kukui build, so nothing is needed. The workflow still checks loop0
-   before building and stops with a clear message if that changes; then
-   an optional upstream change to `losetup --find --show` would be the fix.
+3. **`/dev/loop0` - handled in the workflow:** `create-image.sh` uses
+   `/dev/loop0` directly. It was free on the first runners, but an x86
+   runner later had a snap (core22) mounted from loop0. The workflow now
+   unmounts whatever is on loop0 and detaches it before building (nothing
+   in the build uses snaps), and stops with a clear message if loop0 is
+   still busy. An optional upstream change to `losetup --find --show`
+   would remove the need for this.
 4. **Kernel override - open, proposal:** each system's `get-files.sh`
    sets the kernel release in a variable and downloads it from
    hexdump0815's release pages, e.g. kukui:

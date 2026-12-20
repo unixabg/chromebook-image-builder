@@ -146,10 +146,24 @@ jobs:
           echo "uname -m: $(uname -m)"
           df -h / | tail -1
           sudo losetup -a || true
+          # create-image.sh needs /dev/loop0 itself. Some runners have a
+          # snap (e.g. core22) mounted from loop0; nothing in the build uses
+          # snaps, so unmount it and free loop0 for the imagebuilder.
           if sudo losetup /dev/loop0 >/dev/null 2>&1; then
-            echo "ERROR: /dev/loop0 is already in use on this runner"
+            echo "::notice::/dev/loop0 is in use on this runner - freeing it"
+            for target in $(findmnt -rn -S /dev/loop0 -o TARGET); do
+              echo "unmounting $target"
+              sudo umount -l "$target"
+            done
+            sudo losetup -d /dev/loop0 || true
+            sleep 2
+          fi
+          if sudo losetup /dev/loop0 >/dev/null 2>&1; then
+            echo "ERROR: /dev/loop0 is still in use:"
+            sudo losetup /dev/loop0
             exit 1
           fi
+          echo "/dev/loop0 is free"
 
       - name: prepare.sh
         working-directory: imagebuilder
