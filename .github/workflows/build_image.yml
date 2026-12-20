@@ -8,7 +8,7 @@ on:
   workflow_dispatch:
     inputs:
       system:
-        description: 'imagebuilder system (active entry in configs/systems.conf)'
+        description: 'imagebuilder system (listed in configs/systems.conf)'
         required: true
         default: 'chromebook_kukui'
       release:
@@ -30,8 +30,9 @@ jobs:
     name: Look up system
     runs-on: ubuntu-24.04
     outputs:
-      arch:   ${{ steps.lookup.outputs.arch }}
-      runner: ${{ steps.lookup.outputs.runner }}
+      arch:     ${{ steps.lookup.outputs.arch }}
+      runner:   ${{ steps.lookup.outputs.runner }}
+      upstream: ${{ steps.lookup.outputs.upstream }}
     steps:
       - uses: actions/checkout@v4
 
@@ -45,14 +46,20 @@ jobs:
             echo "ERROR: system '$SYSTEM' not in configs/systems.conf"
             exit 1
           fi
-          IFS='|' read -r _ ARCH RUNNER STATUS <<< "$ROW"
-          if [[ "$STATUS" != "active" ]]; then
-            echo "ERROR: system '$SYSTEM' is '$STATUS', not active"
+          IFS='|' read -r _ ARCH RUNNER UPSTREAM <<< "$ROW"
+          if [[ -z "$UPSTREAM" ]]; then
+            echo "ERROR: row for '$SYSTEM' in configs/systems.conf has missing columns"
             exit 1
           fi
-          echo "System $SYSTEM: arch $ARCH on $RUNNER"
-          echo "arch=$ARCH"     >> "$GITHUB_OUTPUT"
-          echo "runner=$RUNNER" >> "$GITHUB_OUTPUT"
+          echo "System $SYSTEM: arch $ARCH on $RUNNER (upstream: $UPSTREAM)"
+          if [[ "$UPSTREAM" == "wip" ]]; then
+            echo "::notice::$SYSTEM is work in progress in velvet-os/imagebuilder - expect rough edges"
+          fi
+          {
+            echo "arch=$ARCH"
+            echo "runner=$RUNNER"
+            echo "upstream=$UPSTREAM"
+          } >> "$GITHUB_OUTPUT"
 
   build:
     name: ${{ github.event.inputs.system }} (${{ github.event.inputs.release }})
@@ -62,6 +69,7 @@ jobs:
       SYSTEM:  ${{ github.event.inputs.system }}
       ARCH:    ${{ needs.plan.outputs.arch }}
       RELEASE: ${{ github.event.inputs.release }}
+      UPSTREAM: ${{ needs.plan.outputs.upstream }}
     steps:
       - name: Clone velvet-os/imagebuilder
         env:
@@ -117,6 +125,7 @@ jobs:
           {
             echo "system:       $SYSTEM"
             echo "arch:         $ARCH"
+            echo "upstream:     $UPSTREAM"
             echo "release:      $RELEASE"
             echo "imagebuilder: $IB_COMMIT"
             echo "kernel:       $(grep -h -m1 -o '_release_version="[^"]*"' "imagebuilder/systems/${SYSTEM}/get-files.sh" | cut -d'"' -f2 | sed 's/%2B/+/' || echo unknown)"

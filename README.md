@@ -26,14 +26,18 @@ which builds the kernels.
 
 Proposed order (see `configs/systems.conf`):
 
-| System | Arch | Notes |
-|---|---|---|
-| `chromebook_kukui` | aarch64 | first image; boot-testable here (HP Chromebook 11MK G9 EE - esche) |
-| `chromebook_trogdor` | aarch64 | |
-| `chromebook_oak` | aarch64 | |
-| `chromebook_corsola` | aarch64 | |
-| `chromebook_x86_uefi` | x86_64 | |
-| 32-bit example | armv7l | suggested: `chromebook_veyron`; needs 32-bit ARM emulation |
+| System | Arch | Upstream | Notes |
+|---|---|---|---|
+| `chromebook_kukui` | aarch64 | supported | first image; boot-testable here (HP Chromebook 11MK G9 EE - esche) |
+| `chromebook_trogdor` | aarch64 | supported | |
+| `chromebook_oak` | aarch64 | supported | |
+| `chromebook_corsola` | aarch64 | wip | |
+| `chromebook_x86_uefi` | x86_64 | supported | |
+| `chromebook_veyron` | armv7l | supported | suggested 32-bit example; may need 32-bit ARM emulation |
+
+"Upstream" is the system's status in velvet-os/imagebuilder (wip = work
+in progress there). Every listed system can be built from the workflow
+form; nothing builds automatically.
 
 ## License
 
