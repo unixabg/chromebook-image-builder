@@ -31,9 +31,13 @@ on:
         options: [ forky, trixie ]
         default: forky
       imagebuilder_ref:
-        description: 'velvet-os/imagebuilder branch, tag or commit'
+        description: 'imagebuilder branch, tag or commit'
         required: true
         default: 'main'
+      imagebuilder_repo:
+        description: 'imagebuilder repository (owner/name) - a fork to test changes before they go upstream'
+        required: true
+        default: 'velvet-os/imagebuilder'
   # Proposed: a monthly build of all systems with that day's Debian
   # packages (1st of the month, 07:17 UTC, off the busy top of the hour;
   # scheduled runs use all / forky / main). Enable once agreed with
@@ -48,6 +52,7 @@ env:
   SYSTEM_INPUT:  ${{ github.event.inputs.system || 'all' }}
   RELEASE_INPUT: ${{ github.event.inputs.release || 'forky' }}
   IB_REF_INPUT:  ${{ github.event.inputs.imagebuilder_ref || 'main' }}
+  IB_REPO_INPUT: ${{ github.event.inputs.imagebuilder_repo || 'velvet-os/imagebuilder' }}
 
 jobs:
   plan:
@@ -107,11 +112,19 @@ jobs:
       UPSTREAM: ${{ matrix.upstream }}
       RELEASE:  ${{ github.event.inputs.release || 'forky' }}
     steps:
-      - name: Clone velvet-os/imagebuilder
+      - name: Clone imagebuilder
         env:
-          REF: ${{ env.IB_REF_INPUT }}
+          REPO: ${{ env.IB_REPO_INPUT }}
+          REF:  ${{ env.IB_REF_INPUT }}
         run: |
-          git clone https://github.com/velvet-os/imagebuilder.git imagebuilder
+          if [[ ! "$REPO" =~ ^[A-Za-z0-9_.-]+/[A-Za-z0-9_.-]+$ ]]; then
+            echo "ERROR: imagebuilder_repo must be owner/name, got '$REPO'"
+            exit 1
+          fi
+          if [[ "$REPO" != "velvet-os/imagebuilder" ]]; then
+            echo "::notice::building with $REPO, not velvet-os/imagebuilder"
+          fi
+          git clone "https://github.com/${REPO}.git" imagebuilder
           git -C imagebuilder checkout --quiet "$REF"
           IB_COMMIT=$(git -C imagebuilder rev-parse --short=12 HEAD)
           echo "imagebuilder at $IB_COMMIT"
@@ -159,6 +172,10 @@ jobs:
           IMG="/compile/local/imagebuilder-diskimage/${SYSTEM}-${ARCH}-${RELEASE}.img"
           [[ -f "$IMG" ]] || { echo "ERROR: $IMG not found"; exit 1; }
           NAME="${SYSTEM}-${ARCH}-${RELEASE}-$(date +%Y%m%d)-ib${IB_COMMIT}"
+          # images from a fork carry the fork's owner, e.g. ...-ib<commit>-unixabg
+          if [[ "$IB_REPO_INPUT" != "velvet-os/imagebuilder" ]]; then
+            NAME="${NAME}-${IB_REPO_INPUT%%/*}"
+          fi
           mkdir -p output
           sudo chmod a+r "$IMG"
           xz -T0 -6 -c "$IMG" > "output/${NAME}.img.xz"
@@ -167,7 +184,7 @@ jobs:
             echo "arch:         $ARCH"
             echo "upstream:     $UPSTREAM"
             echo "release:      $RELEASE"
-            echo "imagebuilder: $IB_COMMIT"
+            echo "imagebuilder: ${IB_REPO_INPUT} ${IB_COMMIT}"
             echo "kernel:       $(grep -h -m1 -o '_release_version="[^"]*"' "imagebuilder/systems/${SYSTEM}/get-files.sh" | cut -d'"' -f2 | sed 's/%2B/+/' || echo unknown)"
             echo "built:        $(date -u +%Y-%m-%dT%H:%MZ) run ${{ github.run_id }}"
           } > "output/${NAME}.manifest.txt"

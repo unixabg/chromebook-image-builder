@@ -37,7 +37,7 @@ workflow_dispatch (system, release, imagebuilder ref)
   runner matching the system's arch (configs/systems.conf)
         |
         |  1. checkout this repo
-        |  2. clone velvet-os/imagebuilder at the chosen ref (default: main)
+        |  2. clone velvet-os/imagebuilder (or a fork) at the chosen ref (default: main)
         |  3. sudo scripts/prepare.sh
         |  4. sudo scripts/get-files.sh   <system> <arch> <release>
         |  5. sudo scripts/create-fs.sh   <system> <arch> <release>
@@ -46,6 +46,11 @@ workflow_dispatch (system, release, imagebuilder ref)
         v
   workflow artifact  -->  (later) GitHub release marked as test image
 ```
+
+The form's `imagebuilder_repo` field (default `velvet-os/imagebuilder`)
+can point at a fork, to test an imagebuilder change before it is
+proposed upstream; such images carry the fork's owner in their name and
+manifest.
 
 Principles:
 
