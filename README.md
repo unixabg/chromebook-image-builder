@@ -37,7 +37,9 @@ Proposed order (see `configs/systems.conf`):
 
 "Upstream" is the system's status in velvet-os/imagebuilder (wip = work
 in progress there). Every listed system can be built from the workflow
-form; nothing builds automatically.
+form (one system, or `all` with one job per system); nothing builds
+automatically. A monthly build of all systems is proposed - see
+docs/architecture.md.
 
 Images are Debian only (forky by default, trixie selectable), as in
 velvet-os/imagebuilder. The `ubuntu-*` names in `configs/systems.conf` are

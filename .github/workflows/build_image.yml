@@ -1,16 +1,29 @@
 name: Build velvet-os test image
 
-# Draft - see docs/architecture.md. Manual trigger only: builds one
-# system's image with velvet-os/imagebuilder and keeps it as a workflow
-# artifact. Publishing as a release comes later.
+# Builds velvet-os test images with velvet-os/imagebuilder - see
+# docs/architecture.md. Started by hand: one system or "all" (one job per
+# system). Images are kept as workflow artifacts for 35 days, so the
+# latest monthly build stays downloadable until the next one. Publishing
+# as releases comes later (open question 2).
 
 on:
   workflow_dispatch:
     inputs:
       system:
-        description: 'imagebuilder system (listed in configs/systems.conf)'
+        description: 'imagebuilder system, or all'
         required: true
-        default: 'chromebook_kukui'
+        type: choice
+        # systems-begin - keep in step with configs/systems.conf (checked below)
+        options:
+          - all
+          - chromebook_kukui
+          - chromebook_trogdor
+          - chromebook_oak
+          - chromebook_corsola
+          - chromebook_x86_uefi
+          - chromebook_veyron
+        # systems-end
+        default: chromebook_kukui
       release:
         description: 'Debian release'
         required: true
@@ -21,59 +34,82 @@ on:
         description: 'velvet-os/imagebuilder branch, tag or commit'
         required: true
         default: 'main'
+  # Proposed: a monthly build of all systems with that day's Debian
+  # packages (1st of the month, 07:17 UTC, off the busy top of the hour;
+  # scheduled runs use all / forky / main). Enable once agreed with
+  # velvet-os.
+  # schedule:
+  #   - cron: '17 7 1 * *'
 
 permissions:
   contents: read
 
+env:
+  SYSTEM_INPUT:  ${{ github.event.inputs.system || 'all' }}
+  RELEASE_INPUT: ${{ github.event.inputs.release || 'forky' }}
+  IB_REF_INPUT:  ${{ github.event.inputs.imagebuilder_ref || 'main' }}
+
 jobs:
   plan:
-    name: Look up system
+    name: Plan (${{ github.event.inputs.system || 'all' }})
     runs-on: ubuntu-24.04
     outputs:
-      arch:     ${{ steps.lookup.outputs.arch }}
-      runner:   ${{ steps.lookup.outputs.runner }}
-      upstream: ${{ steps.lookup.outputs.upstream }}
+      matrix: ${{ steps.lookup.outputs.matrix }}
     steps:
       - uses: actions/checkout@v4
 
+      - name: Check system list matches configs/systems.conf
+        run: |
+          FORM=$(sed -n '/^ *# systems-begin/,/^ *# systems-end/p' .github/workflows/build_image.yml \
+                 | sed -n 's/^ *- //p' | grep -v '^all$' | sort)
+          CONF=$(grep -v '^\s*#' configs/systems.conf | grep . | cut -d'|' -f1 | sort)
+          if [[ "$FORM" != "$CONF" ]]; then
+            echo "ERROR: the system list in the workflow form and configs/systems.conf differ"
+            diff <(echo "$FORM") <(echo "$CONF") | sed 's/^</  form only:/; s/^>/  conf only:/' | grep only || true
+            exit 1
+          fi
+          echo "Form and configs/systems.conf list the same $(echo "$CONF" | wc -l) systems"
+
       - name: Read configs/systems.conf
         id: lookup
-        env:
-          SYSTEM: ${{ github.event.inputs.system }}
         run: |
-          ROW=$(grep -v '^\s*#' configs/systems.conf | grep "^${SYSTEM}|" || true)
-          if [[ -z "$ROW" ]]; then
-            echo "ERROR: system '$SYSTEM' not in configs/systems.conf"
-            exit 1
+          ROWS=$(grep -v '^\s*#' configs/systems.conf | grep .)
+          if [[ "$SYSTEM_INPUT" != "all" ]]; then
+            ROWS=$(echo "$ROWS" | grep "^${SYSTEM_INPUT}|" || true)
+            [[ -n "$ROWS" ]] || { echo "ERROR: system '$SYSTEM_INPUT' not in configs/systems.conf"; exit 1; }
           fi
-          IFS='|' read -r _ ARCH RUNNER UPSTREAM <<< "$ROW"
-          if [[ -z "$UPSTREAM" ]]; then
-            echo "ERROR: row for '$SYSTEM' in configs/systems.conf has missing columns"
-            exit 1
-          fi
-          echo "System $SYSTEM: arch $ARCH on $RUNNER (upstream: $UPSTREAM)"
-          if [[ "$UPSTREAM" == "wip" ]]; then
-            echo "::notice::$SYSTEM is work in progress in velvet-os/imagebuilder - expect rough edges"
-          fi
-          {
-            echo "arch=$ARCH"
-            echo "runner=$RUNNER"
-            echo "upstream=$UPSTREAM"
-          } >> "$GITHUB_OUTPUT"
+          INCLUDE="["
+          while IFS='|' read -r SYSTEM ARCH RUNNER UPSTREAM; do
+            if [[ -z "$UPSTREAM" ]]; then
+              echo "ERROR: row for '$SYSTEM' in configs/systems.conf has missing columns"
+              exit 1
+            fi
+            echo "System $SYSTEM: arch $ARCH on $RUNNER (upstream: $UPSTREAM)"
+            if [[ "$UPSTREAM" == "wip" ]]; then
+              echo "::notice::$SYSTEM is work in progress in velvet-os/imagebuilder - expect rough edges"
+            fi
+            [[ "$INCLUDE" == "[" ]] || INCLUDE+=","
+            INCLUDE+="{\"system\":\"$SYSTEM\",\"arch\":\"$ARCH\",\"runner\":\"$RUNNER\",\"upstream\":\"$UPSTREAM\"}"
+          done <<< "$ROWS"
+          INCLUDE+="]"
+          echo "matrix={\"include\":${INCLUDE}}" >> "$GITHUB_OUTPUT"
 
   build:
-    name: ${{ github.event.inputs.system }} (${{ github.event.inputs.release }})
+    name: ${{ matrix.system }} (${{ github.event.inputs.release || 'forky' }})
     needs: plan
-    runs-on: ${{ needs.plan.outputs.runner }}
+    runs-on: ${{ matrix.runner }}
+    strategy:
+      fail-fast: false
+      matrix: ${{ fromJson(needs.plan.outputs.matrix) }}
     env:
-      SYSTEM:  ${{ github.event.inputs.system }}
-      ARCH:    ${{ needs.plan.outputs.arch }}
-      RELEASE: ${{ github.event.inputs.release }}
-      UPSTREAM: ${{ needs.plan.outputs.upstream }}
+      SYSTEM:   ${{ matrix.system }}
+      ARCH:     ${{ matrix.arch }}
+      UPSTREAM: ${{ matrix.upstream }}
+      RELEASE:  ${{ github.event.inputs.release || 'forky' }}
     steps:
       - name: Clone velvet-os/imagebuilder
         env:
-          REF: ${{ github.event.inputs.imagebuilder_ref }}
+          REF: ${{ env.IB_REF_INPUT }}
         run: |
           git clone https://github.com/velvet-os/imagebuilder.git imagebuilder
           git -C imagebuilder checkout --quiet "$REF"
@@ -141,4 +177,4 @@ jobs:
           name: ${{ env.NAME }}
           path: output/
           compression-level: 0
-          retention-days: 14
+          retention-days: 35

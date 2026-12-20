@@ -52,8 +52,10 @@ Principles:
 1. **Drive the imagebuilder, do not fork it.** The workflow calls its scripts
    as they are. Anything that has to change for CI (see open questions)
    goes upstream as a small, optional change rather than a patch kept here.
-2. **One system per run** to start with; a matrix over several systems
-   later.
+2. **One system or all per run:** the form offers each system from
+   `configs/systems.conf`, or `all`, which builds every system as its own
+   job (one failing system does not stop the others). The form's list is
+   checked against `configs/systems.conf` at the start of every run.
 3. **Native runners.** aarch64 systems build on `ubuntu-24.04-arm`, x86_64 on
    `ubuntu-24.04`. The imagebuilder checks that the host can run the target
    arch, so no cross-building inside the chroot.
@@ -84,7 +86,7 @@ Numbered as first proposed, so they can be referred to in discussion.
 2. **Where images are published - open:** GitHub releases here, or in
    velvet-os/imagebuilder-testimages, where velvet-os test images are
    published today? Files are limited to 2 GiB each, so images are xz
-   compressed. Until then, images are workflow artifacts (kept 14 days).
+   compressed. Until then, images are workflow artifacts, kept 35 days.
 3. **`/dev/loop0` - closed for now:** `create-image.sh` uses `/dev/loop0`
    directly. It was free on the `ubuntu-24.04-arm` runner for the first
    kukui build, so nothing is needed. The workflow still checks loop0
@@ -122,6 +124,14 @@ Numbered as first proposed, so they can be referred to in discussion.
    so the first step is to try a veyron build on `ubuntu-24.04-arm`. If the
    runner's CPU cannot run it, qemu emulation on an x86 runner would be
    needed - which the imagebuilder's arch check would refuse.
+
+8. **Monthly build - proposed:** fresh builds pick up that day's Debian
+   packages, and forky changes constantly. A monthly scheduled build of
+   all systems (1st of the month, 07:17 UTC) would keep the test images
+   current and catch breakage from Debian changes early, on top of manual
+   builds when something useful changes upstream. The schedule is in the
+   workflow but commented out until agreed. Artifacts are kept 35 days,
+   so the latest monthly images stay downloadable until the next build.
 
 Note: the repository is called chromebook-image-builder for now; it can be
 renamed when it moves under velvet-os.
