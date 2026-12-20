@@ -1,0 +1,135 @@
+name: Build velvet-os test image
+
+# Draft - see docs/architecture.md. Manual trigger only: builds one
+# system's image with velvet-os/imagebuilder and keeps it as a workflow
+# artifact. Publishing as a release comes later.
+
+on:
+  workflow_dispatch:
+    inputs:
+      system:
+        description: 'imagebuilder system (active entry in configs/systems.conf)'
+        required: true
+        default: 'chromebook_kukui'
+      release:
+        description: 'Debian release'
+        required: true
+        type: choice
+        options: [ forky, trixie ]
+        default: forky
+      imagebuilder_ref:
+        description: 'velvet-os/imagebuilder branch, tag or commit'
+        required: true
+        default: 'main'
+
+permissions:
+  contents: read
+
+jobs:
+  plan:
+    name: Look up system
+    runs-on: ubuntu-24.04
+    outputs:
+      arch:   ${{ steps.lookup.outputs.arch }}
+      runner: ${{ steps.lookup.outputs.runner }}
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Read configs/systems.conf
+        id: lookup
+        env:
+          SYSTEM: ${{ github.event.inputs.system }}
+        run: |
+          ROW=$(grep -v '^\s*#' configs/systems.conf | grep "^${SYSTEM}|" || true)
+          if [[ -z "$ROW" ]]; then
+            echo "ERROR: system '$SYSTEM' not in configs/systems.conf"
+            exit 1
+          fi
+          IFS='|' read -r _ ARCH RUNNER STATUS <<< "$ROW"
+          if [[ "$STATUS" != "active" ]]; then
+            echo "ERROR: system '$SYSTEM' is '$STATUS', not active"
+            exit 1
+          fi
+          echo "System $SYSTEM: arch $ARCH on $RUNNER"
+          echo "arch=$ARCH"     >> "$GITHUB_OUTPUT"
+          echo "runner=$RUNNER" >> "$GITHUB_OUTPUT"
+
+  build:
+    name: ${{ github.event.inputs.system }} (${{ github.event.inputs.release }})
+    needs: plan
+    runs-on: ${{ needs.plan.outputs.runner }}
+    env:
+      SYSTEM:  ${{ github.event.inputs.system }}
+      ARCH:    ${{ needs.plan.outputs.arch }}
+      RELEASE: ${{ github.event.inputs.release }}
+    steps:
+      - name: Clone velvet-os/imagebuilder
+        env:
+          REF: ${{ github.event.inputs.imagebuilder_ref }}
+        run: |
+          git clone https://github.com/velvet-os/imagebuilder.git imagebuilder
+          git -C imagebuilder checkout --quiet "$REF"
+          IB_COMMIT=$(git -C imagebuilder rev-parse --short=12 HEAD)
+          echo "imagebuilder at $IB_COMMIT"
+          echo "IB_COMMIT=$IB_COMMIT" >> "$GITHUB_ENV"
+          if [[ ! -d "imagebuilder/systems/${SYSTEM}" ]]; then
+            echo "ERROR: systems/${SYSTEM} not in imagebuilder at $REF"
+            exit 1
+          fi
+
+      # create-image.sh attaches the image to /dev/loop0 directly
+      # (docs/architecture.md, open question 3) - show what the runner
+      # has and fail early with a clear message if loop0 is taken.
+      - name: Check runner
+        run: |
+          echo "uname -m: $(uname -m)"
+          df -h / | tail -1
+          sudo losetup -a || true
+          if sudo losetup /dev/loop0 >/dev/null 2>&1; then
+            echo "ERROR: /dev/loop0 is already in use on this runner"
+            exit 1
+          fi
+
+      - name: prepare.sh
+        working-directory: imagebuilder
+        run: sudo scripts/prepare.sh
+
+      - name: get-files.sh
+        working-directory: imagebuilder
+        run: sudo scripts/get-files.sh "$SYSTEM" "$ARCH" "$RELEASE"
+
+      - name: create-fs.sh
+        working-directory: imagebuilder
+        run: sudo scripts/create-fs.sh "$SYSTEM" "$ARCH" "$RELEASE"
+
+      - name: create-image.sh
+        working-directory: imagebuilder
+        run: sudo scripts/create-image.sh "$SYSTEM" "$ARCH" "$RELEASE"
+
+      - name: Compress image and write manifest
+        run: |
+          IMG="/compile/local/imagebuilder-diskimage/${SYSTEM}-${ARCH}-${RELEASE}.img"
+          [[ -f "$IMG" ]] || { echo "ERROR: $IMG not found"; exit 1; }
+          NAME="${SYSTEM}-${ARCH}-${RELEASE}-$(date +%Y%m%d)-ib${IB_COMMIT}"
+          mkdir -p output
+          sudo chmod a+r "$IMG"
+          xz -T0 -6 -c "$IMG" > "output/${NAME}.img.xz"
+          {
+            echo "system:       $SYSTEM"
+            echo "arch:         $ARCH"
+            echo "release:      $RELEASE"
+            echo "imagebuilder: $IB_COMMIT"
+            echo "kernel:       $(grep -h -m1 -o '_release_version="[^"]*"' "imagebuilder/systems/${SYSTEM}/get-files.sh" | cut -d'"' -f2 | sed 's/%2B/+/' || echo unknown)"
+            echo "built:        $(date -u +%Y-%m-%dT%H:%MZ) run ${{ github.run_id }}"
+          } > "output/${NAME}.manifest.txt"
+          ( cd output && sha256sum "${NAME}.img.xz" > "${NAME}.img.xz.sha256" )
+          ls -lh output/
+          echo "NAME=$NAME" >> "$GITHUB_ENV"
+
+      - name: Upload image
+        uses: actions/upload-artifact@v4
+        with:
+          name: ${{ env.NAME }}
+          path: output/
+          compression-level: 0
+          retention-days: 14
