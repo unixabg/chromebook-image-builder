@@ -74,26 +74,54 @@ for testing a newer kernel. Their tarballs hold the same files
 `/lib/modules/<kver>`), so only the download URL in `get-files.sh` differs.
 This needs a way to pass a kernel URL to the imagebuilder (open question 4).
 
-## Open questions
+## Decisions and open questions
 
-1. **Debian release:** forky (like hexdump0815's own test images) or trixie
-   (currently "recommended" in the imagebuilder)? Or both, selectable?
-2. **Where images are published:** GitHub releases here, or in
+Numbered as first proposed, so they can be referred to in discussion.
+
+1. **Debian release - decided:** forky by default (like hexdump0815's own
+   test images), trixie selectable in the workflow form. Debian only, as in
+   the imagebuilder; no Ubuntu images.
+2. **Where images are published - open:** GitHub releases here, or in
    velvet-os/imagebuilder-testimages, where velvet-os test images are
    published today? Files are limited to 2 GiB each, so images are xz
-   compressed.
-3. **`/dev/loop0`:** `create-image.sh` uses `/dev/loop0` directly. On a
-   GitHub runner loop0 may already be in use. Options: free it in the
-   workflow if possible, or an optional upstream change to use
-   `losetup --find --show`.
-4. **Kernel override:** an optional variable (e.g. `KERNEL_TARBALL_URL`) read
-   by `get-files.sh` would let these builds test other kernels without
-   changing the default behaviour.
-5. **imagebuilder.conf:** which settings hexdump0815 uses for his test
-   images (user name, `PARTUUID_ROOT`, root fs, image size).
-6. **32-bit (armv7l):** GitHub's arm64 runners may not run 32-bit ARM code.
-   The imagebuilder accepts armv7l on an aarch64 host, so the question is
-   whether the runner's CPU supports it, or whether qemu emulation on an
-   x86 runner is needed - which the imagebuilder's arch check would refuse.
-7. **Name and home:** chromebook-image-builder for now; it can be renamed
-   when it moves under velvet-os.
+   compressed. Until then, images are workflow artifacts (kept 14 days).
+3. **`/dev/loop0` - closed for now:** `create-image.sh` uses `/dev/loop0`
+   directly. It was free on the `ubuntu-24.04-arm` runner for the first
+   kukui build, so nothing is needed. The workflow still checks loop0
+   before building and stops with a clear message if that changes; then
+   an optional upstream change to `losetup --find --show` would be the fix.
+4. **Kernel override - open, proposal:** each system's `get-files.sh`
+   sets the kernel release in a variable and downloads it from
+   hexdump0815's release pages, e.g. kukui:
+
+   ```
+   chromebook_kukui_release_version="6.18.66-stb-cbm%2B"
+   wget .../releases/download/${chromebook_kukui_release_version}/${chromebook_kukui_release_version}.tar.gz
+   ```
+
+   Two levels, both optional and leaving the default behaviour unchanged:
+   - a) **Overload the version variable** (no upstream change): a workflow
+     input replaces the value of that variable in the cloned
+     `get-files.sh` before it runs. This tests any other kernel released
+     by hexdump0815, e.g. a newer `-stb-cbm+` build. The variable's name
+     differs per system (corsola: `chromebook_corsola_chromeos_release_version`),
+     so the workflow would look for the first `*_release_version=` line.
+   - b) **Inject a kernel URL** (small upstream change): `get-files.sh`
+     downloads `${KERNEL_TARBALL_URL}` when it is set, otherwise its
+     default URL. This is needed for chromebook-kernel-builder kernels,
+     whose release names and URLs differ. The tarball contents already
+     match (`/boot/*-<kver>` including `vmlinux.kpart-<kver>`, and
+     `/lib/modules/<kver>`), so the rest of the script stays as it is.
+
+   Question for hexdump0815: is a) fine for now, and would b) be welcome
+   upstream later?
+5. **imagebuilder.conf - open:** which settings hexdump0815 uses for his
+   test images (user name, `PARTUUID_ROOT`, root fs, image size).
+6. **32-bit (armv7l) - open, needs testing:** GitHub's arm64 runners may not
+   run 32-bit ARM code. The imagebuilder accepts armv7l on an aarch64 host,
+   so the first step is to try a veyron build on `ubuntu-24.04-arm`. If the
+   runner's CPU cannot run it, qemu emulation on an x86 runner would be
+   needed - which the imagebuilder's arch check would refuse.
+
+Note: the repository is called chromebook-image-builder for now; it can be
+renamed when it moves under velvet-os.
