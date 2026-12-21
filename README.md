@@ -8,16 +8,16 @@ Companion to
 [chromebook-kernel-builder](https://github.com/unixabg/chromebook-kernel-builder),
 which builds the kernels.
 
-> **Status: proposal.** The architecture is open for discussion in
-> [docs/architecture.md](docs/architecture.md). Nothing here is an official
-> velvet-os release.
+> **Status: early test builds**, done in collaboration with velvet-os
+> (decisions so far in [docs/architecture.md](docs/architecture.md)). These
+> are test images, not official velvet-os releases.
 
 ## Goals
 
 - Test images for new features, functionality and regressions, for
   whoever wants to test - unofficial, but supported by velvet-os.
-- Built on demand (manual trigger), e.g. every month or two when there are
-  useful changes - not on a schedule.
+- Built monthly with that day's Debian packages, plus on demand when
+  something useful changes upstream.
 - Use the imagebuilder unchanged, so the images match what velvet-os
   itself would build.
 - Easy to move under the velvet-os organization later.
@@ -37,9 +37,8 @@ Proposed order (see `configs/systems.conf`):
 
 "Upstream" is the system's status in velvet-os/imagebuilder (wip = work
 in progress there). Every listed system can be built from the workflow
-form (one system, or `all` with one job per system); nothing builds
-automatically. A monthly build of all systems is proposed - see
-docs/architecture.md.
+form (one system, or `all` with one job per system). All systems are
+also built monthly (1st of the month, forky).
 
 Images are Debian only (forky by default, trixie selectable), as in
 velvet-os/imagebuilder. The `ubuntu-*` names in `configs/systems.conf` are

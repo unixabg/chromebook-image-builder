@@ -38,12 +38,11 @@ on:
         description: 'imagebuilder branch, tag or commit in that repository'
         required: true
         default: 'main'
-  # Proposed: a monthly build of all systems with that day's Debian
-  # packages (1st of the month, 07:17 UTC, off the busy top of the hour;
-  # scheduled runs use all / forky / main). Enable once agreed with
-  # velvet-os.
-  # schedule:
-  #   - cron: '17 7 1 * *'
+  # Monthly build of all systems with that day's Debian packages (1st of
+  # the month, 07:17 UTC, off the busy top of the hour). Scheduled runs use
+  # all / forky / velvet-os/imagebuilder main.
+  schedule:
+    - cron: '17 7 1 * *'
 
 permissions:
   contents: read
@@ -193,13 +192,18 @@ jobs:
           mkdir -p output
           sudo chmod a+r "$IMG"
           xz -T0 -6 -c "$IMG" > "output/${NAME}.img.xz"
+          # the kernel(s) actually installed in the image - this also covers
+          # systems using Debian's own kernel (x86_uefi), which have no
+          # kernel version in get-files.sh
+          KERNELS=$(ls /compile/local/imagebuilder-root/usr/lib/modules 2>/dev/null | tr '\n' ' ' | sed 's/ $//')
+          [[ -n "$KERNELS" ]] || KERNELS=unknown
           {
             echo "system:       $SYSTEM"
             echo "arch:         $ARCH"
             echo "upstream:     $UPSTREAM"
             echo "release:      $RELEASE"
             echo "imagebuilder: ${IB_REPO_INPUT} ${IB_COMMIT}"
-            echo "kernel:       $(grep -h -m1 -o '_release_version="[^"]*"' "imagebuilder/systems/${SYSTEM}/get-files.sh" | cut -d'"' -f2 | sed 's/%2B/+/' || echo unknown)"
+            echo "kernel:       ${KERNELS}"
             echo "built:        $(date -u +%Y-%m-%dT%H:%MZ) run ${{ github.run_id }}"
           } > "output/${NAME}.manifest.txt"
           ( cd output && sha256sum "${NAME}.img.xz" > "${NAME}.img.xz.sha256" )

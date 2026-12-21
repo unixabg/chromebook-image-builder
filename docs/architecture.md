@@ -1,8 +1,8 @@
-# Architecture (proposal for discussion)
+# Architecture
 
-This describes how chromebook-image-builder could build velvet-os test
-images in GitHub Actions. Everything here is open to change; the open
-questions at the end are the decisions still to make.
+This describes how chromebook-image-builder builds velvet-os test images
+in GitHub Actions. Decisions so far, and what is still open, are listed
+at the end; they are discussed in issue #1.
 
 ## How velvet-os builds an image today
 
@@ -31,7 +31,7 @@ scripts/create-image.sh <system> <arch> <release>   # partition a loop image, co
 ## Proposed design
 
 ```
-workflow_dispatch (system, release, imagebuilder ref)
+workflow_dispatch (system, release, imagebuilder repo and ref) or monthly schedule
         |
         v
   runner matching the system's arch (configs/systems.conf)
@@ -84,14 +84,19 @@ This needs a way to pass a kernel URL to the imagebuilder (open question 4).
 ## Decisions and open questions
 
 Numbered as first proposed, so they can be referred to in discussion.
+Decisions agreed with hexdump0815 in issue #1.
 
-1. **Debian release - decided:** forky by default (like hexdump0815's own
-   test images), trixie selectable in the workflow form. Debian only, as in
-   the imagebuilder; no Ubuntu images.
-2. **Where images are published - open:** GitHub releases here, or in
-   velvet-os/imagebuilder-testimages, where velvet-os test images are
-   published today? Files are limited to 2 GiB each, so images are xz
-   compressed. Until then, images are workflow artifacts, kept 35 days.
+1. **Debian release - decided:** forky by default and the focus going
+   forward; trixie can still be built on request from the workflow form.
+   Debian only, as in the imagebuilder; no Ubuntu images.
+2. **Where images are published - decided:** as releases in this
+   repository for now, marked as test images. Once the builds have run
+   reliably for a while, moving them to velvet-os can be considered -
+   slowly and carefully, no hurry. The builds can then be announced in the
+   velvet-os discussions as test builds made in collaboration with
+   velvet-os. Files are limited to 2 GiB each, so images are xz
+   compressed (chromebook_x86_uefi is close, at about 2.1 GB). Until the
+   release step exists, images are workflow artifacts, kept 35 days.
 3. **`/dev/loop0` - handled in the workflow:** `create-image.sh` uses
    `/dev/loop0` directly. It was free on the first runners, but an x86
    runner later had a snap (core22) mounted from loop0. The workflow now
@@ -99,7 +104,7 @@ Numbered as first proposed, so they can be referred to in discussion.
    in the build uses snaps), and stops with a clear message if loop0 is
    still busy. An optional upstream change to `losetup --find --show`
    would remove the need for this.
-4. **Kernel override - open, proposal:** each system's `get-files.sh`
+4. **Kernel override - decided, to be added:** each system's `get-files.sh`
    sets the kernel release in a variable and downloads it from
    hexdump0815's release pages, e.g. kukui:
 
@@ -108,37 +113,48 @@ Numbered as first proposed, so they can be referred to in discussion.
    wget .../releases/download/${chromebook_kukui_release_version}/${chromebook_kukui_release_version}.tar.gz
    ```
 
-   Two levels, both optional and leaving the default behaviour unchanged:
-   - a) **Overload the version variable** (no upstream change): a workflow
-     input replaces the value of that variable in the cloned
-     `get-files.sh` before it runs. This tests any other kernel released
-     by hexdump0815, e.g. a newer `-stb-cbm+` build. The variable's name
-     differs per system (corsola: `chromebook_corsola_chromeos_release_version`),
-     so the workflow would look for the first `*_release_version=` line.
-   - b) **Inject a kernel URL** (small upstream change): `get-files.sh`
-     downloads `${KERNEL_TARBALL_URL}` when it is set, otherwise its
-     default URL. This is needed for chromebook-kernel-builder kernels,
-     whose release names and URLs differ. The tarball contents already
-     match (`/boot/*-<kver>` including `vmlinux.kpart-<kver>`, and
-     `/lib/modules/<kver>`), so the rest of the script stays as it is.
+   An optional workflow input will replace the value of that variable in
+   the cloned `get-files.sh` before it runs, to test other kernels
+   released by hexdump0815. The variable's name differs per system
+   (corsola: `chromebook_corsola_chromeos_release_version`), so the
+   workflow looks for the first uncommented `*_release_version=` line.
+   Other changes to fit the automated builds better can follow step by
+   step; an optional kernel URL in `get-files.sh` (for
+   chromebook-kernel-builder kernels) is one possibility for later.
+5. **imagebuilder.conf - decided:** the defaults, without `PARTUUID_ROOT`.
+   It may make sense later (a test image on USB next to an installed
+   velvet-os has two partitions with the same root label), but for now
+   only changes that are really needed.
+6. **32-bit (armv7l) - builds natively:** `chromebook_veyron` builds on
+   `ubuntu-24.04-arm` without emulation; a boot test on veyron hardware is
+   still needed. Fallbacks, if armv7l ever stops working there: wrap the
+   build in qemu (mostly I/O, not much compute), or cross-building in the
+   imagebuilder (not wanted for now, to keep it simple).
+7. **Architectures - goal:** aarch64, x86-64 and armv7l, and riscv64 at
+   very low priority. GitHub has no riscv64 runners, so riscv64 would need
+   qemu emulation.
+8. **Monthly build - decided, enabled:** fresh builds pick up that day's
+   Debian packages, and forky changes constantly. All systems are built
+   on the 1st of each month at 07:17 UTC (forky, imagebuilder main), on top
+   of manual builds when something useful changes upstream.
 
-   Question for hexdump0815: is a) fine for now, and would b) be welcome
-   upstream later?
-5. **imagebuilder.conf - open:** which settings hexdump0815 uses for his
-   test images (user name, `PARTUUID_ROOT`, root fs, image size).
-6. **32-bit (armv7l) - open, needs testing:** GitHub's arm64 runners may not
-   run 32-bit ARM code. The imagebuilder accepts armv7l on an aarch64 host,
-   so the first step is to try a veyron build on `ubuntu-24.04-arm`. If the
-   runner's CPU cannot run it, qemu emulation on an x86 runner would be
-   needed - which the imagebuilder's arch check would refuse.
+## Scope
 
-8. **Monthly build - proposed:** fresh builds pick up that day's Debian
-   packages, and forky changes constantly. A monthly scheduled build of
-   all systems (1st of the month, 07:17 UTC) would keep the test images
-   current and catch breakage from Debian changes early, on top of manual
-   builds when something useful changes upstream. The schedule is in the
-   workflow but commented out until agreed. Artifacts are kept 35 days,
-   so the latest monthly images stay downloadable until the next build.
+What velvet-os aims to support (hexdump0815, issue #1): where it fills a
+real gap, like easy to use Debian images for ARM and other Chromebooks;
+devices not really supported elsewhere but still usable (like the
+odroid u3); special setups such as TV boxes that can be made to boot via
+UEFI; and other systems only where someone supports them reliably over
+time. SBCs supported well elsewhere (e.g. by Armbian) only with a
+dedicated maintainer. Some current imagebuilder systems will move to the
+archive.
 
-Note: the repository is called chromebook-image-builder for now; it can be
-renamed when it moves under velvet-os.
+This repository builds Chromebook systems for now. If non-Chromebook
+systems such as the odroid u3 are added later, its name and description
+can be widened (or it is renamed when it moves under velvet-os).
+
+## Notes
+
+- USB: some Chromebook USB ports are at the limit of the specs and deliver
+  limited power, so some USB devices do not work there (seen with a large
+  USB 3 stick on kukui).
