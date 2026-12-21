@@ -30,14 +30,14 @@ on:
         type: choice
         options: [ forky, trixie ]
         default: forky
-      imagebuilder_ref:
-        description: 'imagebuilder branch, tag or commit'
-        required: true
-        default: 'main'
       imagebuilder_repo:
-        description: 'imagebuilder repository (owner/name) - a fork to test changes before they go upstream'
+        description: 'imagebuilder repository (owner/name) - change only to test a fork'
         required: true
         default: 'velvet-os/imagebuilder'
+      imagebuilder_ref:
+        description: 'imagebuilder branch, tag or commit in that repository'
+        required: true
+        default: 'main'
   # Proposed: a monthly build of all systems with that day's Debian
   # packages (1st of the month, 07:17 UTC, off the busy top of the hour;
   # scheduled runs use all / forky / main). Enable once agreed with
