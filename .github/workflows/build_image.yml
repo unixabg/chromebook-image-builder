@@ -38,6 +38,10 @@ on:
         description: 'imagebuilder branch, tag or commit in that repository'
         required: true
         default: 'main'
+      publish:
+        description: 'Publish as a release (only on main with velvet-os/imagebuilder; the monthly build always publishes)'
+        type: boolean
+        default: false
   # Monthly build of all systems with that day's Debian packages (1st of
   # the month, 07:17 UTC, off the busy top of the hour). Scheduled runs use
   # all / forky / velvet-os/imagebuilder main.
@@ -58,7 +62,8 @@ jobs:
     name: Plan (${{ github.event.inputs.system || 'all' }})
     runs-on: ubuntu-24.04
     outputs:
-      matrix: ${{ steps.lookup.outputs.matrix }}
+      matrix:  ${{ steps.lookup.outputs.matrix }}
+      publish: ${{ steps.publish.outputs.publish }}
     steps:
       - uses: actions/checkout@v4
 
@@ -73,6 +78,34 @@ jobs:
             exit 1
           fi
           echo "Form and configs/systems.conf list the same $(echo "$CONF" | wc -l) systems"
+
+      # Releases come from the monthly build, or from a manual run on main
+      # with velvet-os/imagebuilder when "publish" is ticked. Images from
+      # next, other branches or an imagebuilder fork are never published.
+      - name: Decide whether to publish
+        id: publish
+        env:
+          EVENT:       ${{ github.event_name }}
+          REF:         ${{ github.ref }}
+          WANTED:      ${{ github.event.inputs.publish }}
+        run: |
+          PUBLISH=false
+          if [[ "$EVENT" == "schedule" ]]; then
+            PUBLISH=true
+            echo "Monthly build - the images will be published as a release"
+          elif [[ "$WANTED" == "true" ]]; then
+            if [[ "$REF" != "refs/heads/main" ]]; then
+              echo "::notice::not publishing: releases are only made from main (this run is on ${REF#refs/heads/})"
+            elif [[ "$IB_REPO_INPUT" != "velvet-os/imagebuilder" ]]; then
+              echo "::notice::not publishing: releases are only made with velvet-os/imagebuilder (this run uses $IB_REPO_INPUT)"
+            else
+              PUBLISH=true
+              echo "Publishing requested - the images will be published as a release"
+            fi
+          else
+            echo "Not publishing - the images stay downloads on the run page"
+          fi
+          echo "publish=$PUBLISH" >> "$GITHUB_OUTPUT"
 
       - name: Read configs/systems.conf
         id: lookup
@@ -257,3 +290,113 @@ jobs:
           path: output/
           compression-level: 0
           retention-days: 35
+
+  # ============================================================
+  # Release - only when the plan job decided to publish. Collects the
+  # images of the systems that built and passed the boot check; failed
+  # systems are listed in the release notes. Keeps the newest 3 releases.
+  # ============================================================
+  release:
+    name: Publish release
+    needs: [ plan, build ]
+    if: always() && needs.plan.result == 'success' && needs.plan.outputs.publish == 'true'
+    runs-on: ubuntu-24.04
+    permissions:
+      contents: write
+    env:
+      GH_TOKEN: ${{ github.token }}
+      REPO:     ${{ github.repository }}
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Download this run's images
+        uses: actions/download-artifact@v4
+        with:
+          path: release-files
+          merge-multiple: true
+
+      - name: Check images and write release notes
+        run: |
+          cd release-files
+          shopt -s nullglob
+          LIMIT=2147483648   # GitHub's limit for a release file (2 GiB)
+          OVERSIZE=""
+          for img in *.img.xz; do
+            size=$(stat -c %s "$img")
+            if (( size >= LIMIT )); then
+              echo "::warning::$img is $size bytes, over GitHub's 2 GiB release file limit - left out"
+              OVERSIZE+="${img%.img.xz} "
+              rm -f "$img" "$img.sha256"
+            fi
+          done
+          MANIFESTS=( *.manifest.txt )
+          IMAGES=( *.img.xz )
+          if (( ${#IMAGES[@]} == 0 )); then
+            echo "ERROR: no images to publish - every system failed"
+            exit 1
+          fi
+
+          # systems this run was meant to build
+          EXPECTED=$(grep -v '^\s*#' ../configs/systems.conf | grep . | cut -d'|' -f1)
+          [[ "$SYSTEM_INPUT" == "all" ]] || EXPECTED="$SYSTEM_INPUT"
+
+          field() { sed -n "s/^$2: *//p" "$1"; }
+          {
+            echo "Test images of velvet-os for Chromebooks, built with [velvet-os/imagebuilder](https://github.com/velvet-os/imagebuilder) in GitHub Actions, in collaboration with velvet-os. **These are test images, not official velvet-os releases** - for testing new features, functionality and regressions."
+            echo
+            echo "| System | Arch | Upstream | Kernel | Debian | imagebuilder |"
+            echo "|---|---|---|---|---|---|"
+            BUILT=""
+            for m in "${MANIFESTS[@]}"; do
+              name=${m%.manifest.txt}
+              [[ -f "$name.img.xz" ]] || continue
+              sys=$(field "$m" system)
+              BUILT+="$sys "
+              echo "| \`$sys\` | $(field "$m" arch) | $(field "$m" upstream) | $(field "$m" kernel) | $(field "$m" release) | $(field "$m" imagebuilder) |"
+            done
+            MISSING=""
+            for sys in $EXPECTED; do
+              [[ " $BUILT " == *" $sys "* ]] || MISSING+="$sys "
+            done
+            if [[ -n "$MISSING" ]]; then
+              echo
+              echo "**Not included in this release** (build or boot check failed, or the image was too large - see the [run](https://github.com/${REPO}/actions/runs/${{ github.run_id }})): $(echo $MISSING | sed 's/ /, /g')"
+            fi
+            echo
+            echo "\"Upstream\" is the system's status in velvet-os/imagebuilder (wip = work in progress). Only some systems are boot-tested by this project; reports are welcome in the issues."
+            echo
+            echo "### Testing an image"
+            echo
+            echo '```bash'
+            echo 'sha256sum -c <name>.img.xz.sha256'
+            echo 'xzcat <name>.img.xz | sudo dd of=/dev/sdX bs=4M status=progress conv=fsync'
+            echo '```'
+            echo
+            echo "Check the device with \`lsblk\` first - everything on it is overwritten. Boot it (Ctrl+U at the developer mode screen on ARM Chromebooks). Login: \`linux\`, password \`changeme\`. If the kernel starts but stops at an \`(initramfs)\` prompt with USB \`error -71\` messages, try another USB stick, port or an SD card."
+          } > ../release-notes.md
+          cat ../release-notes.md
+
+      - name: Create release
+        run: |
+          DAY=$(date -u +%Y%m%d)
+          TAG="images-${DAY}"
+          n=2
+          while gh release view "$TAG" -R "$REPO" >/dev/null 2>&1; do
+            TAG="images-${DAY}-${n}"; n=$((n+1))
+          done
+          TITLE="velvet-os test images - $(date -u +%Y-%m-%d)"
+          [[ "$TAG" == "images-${DAY}" ]] || TITLE="${TITLE} (${TAG#images-${DAY}-})"
+          echo "Creating release $TAG"
+          gh release create "$TAG" -R "$REPO" --target "${{ github.sha }}" \
+            --title "$TITLE" --notes-file release-notes.md \
+            release-files/*.img.xz release-files/*.img.xz.sha256 release-files/*.manifest.txt
+
+      - name: Keep the newest 3 releases
+        run: |
+          gh release list -R "$REPO" --limit 200 --json tagName,createdAt \
+            -q 'sort_by(.createdAt) | reverse | .[].tagName' \
+            | grep -E '^images-[0-9]{8}(-[0-9]+)?$' | tail -n +4 \
+            | while read -r tag; do
+                echo "Deleting release $tag"
+                gh release delete "$tag" -R "$REPO" --cleanup-tag -y || echo "  could not delete $tag - continuing"
+              done

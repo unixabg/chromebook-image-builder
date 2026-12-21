@@ -38,7 +38,10 @@ Proposed order (see `configs/systems.conf`):
 "Upstream" is the system's status in velvet-os/imagebuilder (wip = work
 in progress there). Every listed system can be built from the workflow
 form (one system, or `all` with one job per system). All systems are
-also built monthly (1st of the month, forky).
+also built monthly (1st of the month, forky) and published as a release;
+the newest 3 releases are kept. A manual run on `main` with
+velvet-os/imagebuilder can be published by ticking "publish"; other
+manual runs (`next`, imagebuilder forks) are never published.
 
 Images are Debian only (forky by default, trixie selectable), as in
 velvet-os/imagebuilder. The `ubuntu-*` names in `configs/systems.conf` are
@@ -46,11 +49,12 @@ GitHub's build machines, not the image's operating system.
 
 ## Testing an image
 
-1. Run **Actions → Build velvet-os test image** and download the artifact
-   from the run page (`<system>-<arch>-<release>-<date>-ib<commit>.zip`).
-2. Unzip it and check the image:
+1. Download the image, its `.sha256` and manifest from the newest release
+   on the **Releases** page (published by the monthly build). Images from
+   a manual run are downloads on that run's page instead
+   (`<system>-<arch>-<release>-<date>-ib<commit>.zip` - unzip it first).
+2. Check the image:
    ```bash
-   unzip <name>.zip
    sha256sum -c <name>.img.xz.sha256
    cat <name>.manifest.txt
    ```

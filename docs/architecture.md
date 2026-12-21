@@ -95,8 +95,16 @@ Decisions agreed with hexdump0815 in issue #1.
    slowly and carefully, no hurry. The builds can then be announced in the
    velvet-os discussions as test builds made in collaboration with
    velvet-os. Files are limited to 2 GiB each, so images are xz
-   compressed (chromebook_x86_uefi is close, at about 2.1 GB). Until the
-   release step exists, images are workflow artifacts, kept 35 days.
+   compressed (chromebook_x86_uefi is close, at about 2.1 GB); an image over
+   the limit is left out of the release with a warning.
+
+   Implemented: the monthly build publishes a release `images-YYYYMMDD`
+   with every system that built and passed the boot check (failed ones are
+   listed in the notes), and the newest 3 releases are kept. A manual run
+   is published only when "publish" is ticked, it runs on `main` and uses
+   velvet-os/imagebuilder - so images from `next` or an imagebuilder fork
+   never appear as releases. Unpublished runs keep their images as
+   workflow artifacts for 35 days.
 3. **`/dev/loop0` - handled in the workflow:** `create-image.sh` uses
    `/dev/loop0` directly. It was free on the first runners, but an x86
    runner later had a snap (core22) mounted from loop0. The workflow now
