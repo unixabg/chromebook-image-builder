@@ -180,6 +180,46 @@ jobs:
         working-directory: imagebuilder
         run: sudo scripts/create-image.sh "$SYSTEM" "$ARCH" "$RELEASE"
 
+      # A build can finish without errors and still produce an image that
+      # cannot boot, e.g. when the kernel does not reach the boot
+      # partition (forky's hard linked Debian kernels before the
+      # imagebuilder handled them). Look inside the finished image and stop
+      # here rather than publish it.
+      - name: Check the image can boot
+        run: |
+          IMG="/compile/local/imagebuilder-diskimage/${SYSTEM}-${ARCH}-${RELEASE}.img"
+          [[ -f "$IMG" ]] || { echo "ERROR: $IMG not found"; exit 1; }
+          BOOTPART=$(grep -h '^BOOTPART=' "imagebuilder/systems/${SYSTEM}/partition-mapping.txt" | cut -d= -f2)
+          [[ -n "$BOOTPART" ]] || { echo "ERROR: no BOOTPART in systems/${SYSTEM}/partition-mapping.txt"; exit 1; }
+          LOOP=$(sudo losetup --find --show --partscan --read-only "$IMG")
+          MNT=$(mktemp -d)
+          trap 'sudo umount "$MNT" 2>/dev/null; sudo losetup -d "$LOOP"' EXIT
+          # wait for udev to create the partition device
+          sudo udevadm settle || true
+          for _ in 1 2 3 4 5; do [[ -b "${LOOP}p${BOOTPART}" ]] && break; sleep 1; done
+          sudo mount -o ro "${LOOP}p${BOOTPART}" "$MNT"
+          echo "boot partition (partition ${BOOTPART}):"
+          sudo ls -l "$MNT"
+          FAIL=0
+          # kernel files as the imagebuilder names them: *Image-<version>
+          # (Image, zImage, uImage) or vmlinuz-<version>
+          if sudo find "$MNT" -maxdepth 1 -type f \( -name '*Image-*' -o -name 'vmlinuz-*' \) | grep -q .; then
+            echo "kernel found on the boot partition"
+          else
+            echo "::error::the boot partition has no kernel (*Image-* or vmlinuz-*) - the image would not boot"
+            FAIL=1
+          fi
+          # grub based systems (x86_uefi): grub.cfg must have a linux entry
+          if sudo test -f "$MNT/grub/grub.cfg"; then
+            if sudo grep -qE '^[[:space:]]*linux(efi)?[[:space:]]' "$MNT/grub/grub.cfg"; then
+              echo "grub.cfg has a linux entry"
+            else
+              echo "::error::grub.cfg has no linux entry - grub would only show its own menu"
+              FAIL=1
+            fi
+          fi
+          exit $FAIL
+
       - name: Compress image and write manifest
         run: |
           IMG="/compile/local/imagebuilder-diskimage/${SYSTEM}-${ARCH}-${RELEASE}.img"
