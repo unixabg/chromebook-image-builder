@@ -98,13 +98,19 @@ Decisions agreed with hexdump0815 in issue #1.
    compressed (chromebook_x86_uefi is close, at about 2.1 GB); an image over
    the limit is left out of the release with a warning.
 
-   Implemented: the monthly build publishes a release `images-YYYYMMDD`
-   with every system that built and passed the boot check (failed ones are
-   listed in the notes), and the newest 3 releases are kept. A manual run
-   is published only when "publish" is ticked, it runs on `main` and uses
+   Implemented: the monthly build publishes a full release
+   `images-YYYYMMDD` with every system that built and passed the boot
+   check (failed ones are listed in the notes); the newest 3 full releases
+   are kept, and the newest is marked latest. A manual run is published
+   only when "publish" is ticked, it runs on `main` and uses
    velvet-os/imagebuilder - so images from `next` or an imagebuilder fork
-   never appear as releases. Unpublished runs keep their images as
-   workflow artifacts for 35 days.
+   never appear as releases. A published manual run for one system (e.g. a
+   newer image for one board between monthly builds) becomes a board
+   release `images-YYYYMMDD-<board>`; the newest 2 per board are kept, and
+   they never replace the full release as latest or count against it.
+   GitHub itself limits only the release files (under 2 GiB each, up to
+   1000 per release), not the number of releases. Unpublished runs keep
+   their images as workflow artifacts for 35 days.
 3. **`/dev/loop0` - handled in the workflow:** `create-image.sh` uses
    `/dev/loop0` directly. It was free on the first runners, but an x86
    runner later had a snap (core22) mounted from loop0. The workflow now

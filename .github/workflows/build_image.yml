@@ -376,27 +376,51 @@ jobs:
           } > ../release-notes.md
           cat ../release-notes.md
 
+      # Two kinds of releases, kept apart so one never pushes out the other:
+      # - full releases (monthly build, or a manual "all" run):
+      #   images-YYYYMMDD, the newest 3 are kept, marked as latest
+      # - board releases (a manual run for one system, e.g. a newer image
+      #   for one board): images-YYYYMMDD-<board>, the newest 2 per board
+      #   are kept, never marked as latest
       - name: Create release
         run: |
           DAY=$(date -u +%Y%m%d)
-          TAG="images-${DAY}"
+          DATE=$(date -u +%Y-%m-%d)
+          if [[ "$SYSTEM_INPUT" == "all" ]]; then
+            BASE="images-${DAY}"
+            TITLE="velvet-os test images - ${DATE}"
+            LATEST=true
+          else
+            BOARD="${SYSTEM_INPUT#chromebook_}"
+            BASE="images-${DAY}-${BOARD}"
+            TITLE="velvet-os test image: ${BOARD} - ${DATE}"
+            LATEST=false
+          fi
+          TAG="$BASE"
           n=2
           while gh release view "$TAG" -R "$REPO" >/dev/null 2>&1; do
-            TAG="images-${DAY}-${n}"; n=$((n+1))
+            TAG="${BASE}-${n}"; n=$((n+1))
           done
-          TITLE="velvet-os test images - $(date -u +%Y-%m-%d)"
-          [[ "$TAG" == "images-${DAY}" ]] || TITLE="${TITLE} (${TAG#images-${DAY}-})"
-          echo "Creating release $TAG"
+          [[ "$TAG" == "$BASE" ]] || TITLE="${TITLE} (${TAG##*-})"
+          echo "Creating release $TAG (latest: $LATEST)"
           gh release create "$TAG" -R "$REPO" --target "${{ github.sha }}" \
-            --title "$TITLE" --notes-file release-notes.md \
+            --title "$TITLE" --notes-file release-notes.md --latest="$LATEST" \
             release-files/*.img.xz release-files/*.img.xz.sha256 release-files/*.manifest.txt
 
-      - name: Keep the newest 3 releases
+      - name: Prune old releases
         run: |
-          gh release list -R "$REPO" --limit 200 --json tagName,createdAt \
-            -q 'sort_by(.createdAt) | reverse | .[].tagName' \
-            | grep -E '^images-[0-9]{8}(-[0-9]+)?$' | tail -n +4 \
-            | while read -r tag; do
-                echo "Deleting release $tag"
-                gh release delete "$tag" -R "$REPO" --cleanup-tag -y || echo "  could not delete $tag - continuing"
-              done
+          TAGS=$(gh release list -R "$REPO" --limit 500 --json tagName,createdAt \
+                   -q 'sort_by(.createdAt) | reverse | .[].tagName')
+          prune() { # <regex> <number to keep> <what>
+            echo "$TAGS" | grep -E "$1" | tail -n +$(( $2 + 1 )) | while read -r tag; do
+              echo "Deleting release $tag ($3)"
+              gh release delete "$tag" -R "$REPO" --cleanup-tag -y || echo "  could not delete $tag - continuing"
+            done
+          }
+          # full releases: keep the newest 3
+          prune '^images-[0-9]{8}(-[0-9]+)?$' 3 "full release, newest 3 kept"
+          # board releases: keep the newest 2 per board
+          for SYS in $(grep -v '^\s*#' configs/systems.conf | grep . | cut -d'|' -f1); do
+            BOARD="${SYS#chromebook_}"
+            prune "^images-[0-9]{8}-${BOARD}(-[0-9]+)?\$" 2 "${BOARD} release, newest 2 kept"
+          done

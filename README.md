@@ -38,10 +38,17 @@ Proposed order (see `configs/systems.conf`):
 "Upstream" is the system's status in velvet-os/imagebuilder (wip = work
 in progress there). Every listed system can be built from the workflow
 form (one system, or `all` with one job per system). All systems are
-also built monthly (1st of the month, forky) and published as a release;
-the newest 3 releases are kept. A manual run on `main` with
-velvet-os/imagebuilder can be published by ticking "publish"; other
-manual runs (`next`, imagebuilder forks) are never published.
+also built monthly (1st of the month, forky) and published as a release.
+A manual run on `main` with velvet-os/imagebuilder can be published by
+ticking "publish" - e.g. a newer image for one board; other manual runs
+(`next`, imagebuilder forks) are never published.
+
+Releases come in two kinds, kept apart so one never pushes out the other:
+
+| Kind | Made by | Tag | Kept |
+|---|---|---|---|
+| full | monthly build, or a manual `all` run | `images-YYYYMMDD` | newest 3, marked latest |
+| board | a manual run for one system | `images-YYYYMMDD-<board>` (e.g. `-kukui`) | newest 2 per board |
 
 Images are Debian only (forky by default, trixie selectable), as in
 velvet-os/imagebuilder. The `ubuntu-*` names in `configs/systems.conf` are
