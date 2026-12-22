@@ -60,16 +60,27 @@ GitHub's build machines, not the image's operating system.
    on the **Releases** page (published by the monthly build). Images from
    a manual run are downloads on that run's page instead
    (`<system>-<arch>-<release>-<date>-ib<commit>.zip` - unzip it first).
-2. Check the image:
+2. Images larger than GitHub's 2 GiB file limit come in parts on the
+   release (`.img.xz.part00`, `.part01`, ...): download all parts and join
+   them first. The test keeps the command from emptying a whole `.img.xz`
+   if it is run for an image that does not come in parts:
    ```bash
-   sha256sum -c <name>.img.xz.sha256
+   [ -f <name>.img.xz.part00 ] && cat <name>.img.xz.part* > <name>.img.xz
+   ```
+   See what the image contains:
+   ```bash
    cat <name>.manifest.txt
    ```
-3. Write it to a USB stick or SD card of at least 4 GB (check the device
+3. Check the image and write it to a USB stick or SD card of at least
+   4 GB - the write only starts if the checksum is OK (check the device
    with `lsblk` first - everything on it is overwritten):
    ```bash
-   xzcat <name>.img.xz | sudo dd of=/dev/sdX bs=4M status=progress conv=fsync
+   sha256sum -c <name>.img.xz.sha256 && xzcat <name>.img.xz | sudo dd of=/dev/sdX bs=4M status=progress conv=fsync
    ```
+   A good image shows `<name>.img.xz: OK`. If it says `FAILED` instead,
+   the download is damaged or incomplete - for an image in parts usually
+   a missing or incomplete part: download it (all parts) again, join again
+   and check again. Nothing is written until the check says `OK`.
 4. Boot it (Ctrl+U at the developer mode screen on ARM Chromebooks).
    Login: `linux`, password `changeme`.
 

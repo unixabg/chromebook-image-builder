@@ -320,21 +320,26 @@ jobs:
           cd release-files
           shopt -s nullglob
           LIMIT=2147483648   # GitHub's limit for a release file (2 GiB)
-          OVERSIZE=""
+          # Images over the limit are split into parts of 2000 MiB
+          # (<name>.img.xz.part00, part01, ...); cat joins them again and
+          # the .sha256 still checks the joined .img.xz.
+          SPLIT=""
           for img in *.img.xz; do
             size=$(stat -c %s "$img")
             if (( size >= LIMIT )); then
-              echo "::warning::$img is $size bytes, over GitHub's 2 GiB release file limit - left out"
-              OVERSIZE+="${img%.img.xz} "
-              rm -f "$img" "$img.sha256"
+              echo "$img is $size bytes, over GitHub's 2 GiB release file limit - splitting it"
+              split -b 2000M -d -a 2 "$img" "$img.part"
+              rm -f "$img"
+              ls -l "$img".part*
+              SPLIT+="${img%.img.xz} "
             fi
           done
           MANIFESTS=( *.manifest.txt )
-          IMAGES=( *.img.xz )
-          if (( ${#IMAGES[@]} == 0 )); then
-            echo "ERROR: no images to publish - every system failed"
+          if (( ${#MANIFESTS[@]} == 0 )); then
+            echo "ERROR: no images to publish - no system built and passed the boot check"
             exit 1
           fi
+          has_image() { [[ -f "$1.img.xz" || -f "$1.img.xz.part00" ]]; }
 
           # systems this run was meant to build
           EXPECTED=$(grep -v '^\s*#' ../configs/systems.conf | grep . | cut -d'|' -f1)
@@ -349,7 +354,7 @@ jobs:
             BUILT=""
             for m in "${MANIFESTS[@]}"; do
               name=${m%.manifest.txt}
-              [[ -f "$name.img.xz" ]] || continue
+              has_image "$name" || continue
               sys=$(field "$m" system)
               BUILT+="$sys "
               echo "| \`$sys\` | $(field "$m" arch) | $(field "$m" upstream) | $(field "$m" kernel) | $(field "$m" release) | $(field "$m" imagebuilder) |"
@@ -360,17 +365,25 @@ jobs:
             done
             if [[ -n "$MISSING" ]]; then
               echo
-              echo "**Not included in this release** (build or boot check failed, or the image was too large - see the [run](https://github.com/${REPO}/actions/runs/${{ github.run_id }})): $(echo $MISSING | sed 's/ /, /g')"
+              echo "**Not included in this release** (build or boot check failed - see the [run](https://github.com/${REPO}/actions/runs/${{ github.run_id }})): $(echo $MISSING | sed 's/ /, /g')"
             fi
             echo
             echo "\"Upstream\" is the system's status in velvet-os/imagebuilder (wip = work in progress). Only some systems are boot-tested by this project; reports are welcome in the issues."
             echo
             echo "### Testing an image"
             echo
+            if [[ -n "$SPLIT" ]]; then
+              echo "Images larger than GitHub's 2 GiB file limit come in parts (\`.img.xz.part00\`, \`.part01\`, ...) - download all parts of an image and join them first: $(echo $SPLIT | sed 's/ /, /g')"
+              echo
+            fi
             echo '```bash'
-            echo 'sha256sum -c <name>.img.xz.sha256'
-            echo 'xzcat <name>.img.xz | sudo dd of=/dev/sdX bs=4M status=progress conv=fsync'
+            echo '# images in parts only - does nothing for a whole .img.xz'
+            echo '[ -f <name>.img.xz.part00 ] && cat <name>.img.xz.part* > <name>.img.xz'
+            echo '# writes only if the checksum is OK'
+            echo 'sha256sum -c <name>.img.xz.sha256 && xzcat <name>.img.xz | sudo dd of=/dev/sdX bs=4M status=progress conv=fsync'
             echo '```'
+            echo
+            echo "If the check says \`FAILED\`, the download is damaged or incomplete - for an image in parts usually a missing or incomplete part: download it (all parts) again, join again and check again. Nothing is written until the check says \`OK\`."
             echo
             echo "Check the device with \`lsblk\` first - everything on it is overwritten. Boot it (Ctrl+U at the developer mode screen on ARM Chromebooks). Login: \`linux\`, password \`changeme\`. If the kernel starts but stops at an \`(initramfs)\` prompt with USB \`error -71\` messages, try another USB stick, port or an SD card."
           } > ../release-notes.md
@@ -403,9 +416,12 @@ jobs:
           done
           [[ "$TAG" == "$BASE" ]] || TITLE="${TITLE} (${TAG##*-})"
           echo "Creating release $TAG (latest: $LATEST)"
+          shopt -s nullglob
+          FILES=( release-files/*.img.xz release-files/*.img.xz.part* release-files/*.img.xz.sha256 release-files/*.manifest.txt )
+          printf '  %s\n' "${FILES[@]}"
           gh release create "$TAG" -R "$REPO" --target "${{ github.sha }}" \
             --title "$TITLE" --notes-file release-notes.md --latest="$LATEST" \
-            release-files/*.img.xz release-files/*.img.xz.sha256 release-files/*.manifest.txt
+            "${FILES[@]}"
 
       - name: Prune old releases
         run: |

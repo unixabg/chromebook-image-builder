@@ -95,8 +95,11 @@ Decisions agreed with hexdump0815 in issue #1.
    slowly and carefully, no hurry. The builds can then be announced in the
    velvet-os discussions as test builds made in collaboration with
    velvet-os. Files are limited to 2 GiB each, so images are xz
-   compressed (chromebook_x86_uefi is close, at about 2.1 GB); an image over
-   the limit is left out of the release with a warning.
+   compressed. Images have grown past the limit (kukui forky was 2.2 GB in
+   December 2026), so an image over it is split into parts of 2000 MiB on
+   the release (`.img.xz.part00`, `.part01`, ...), joined again with `cat`;
+   its `.sha256` checks the joined file. Workflow artifacts have no such
+   limit and stay single files.
 
    Implemented: the monthly build publishes a full release
    `images-YYYYMMDD` with every system that built and passed the boot
