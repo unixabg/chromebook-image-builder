@@ -372,6 +372,10 @@ jobs:
             echo
             echo "### Testing an image"
             echo
+            if [[ " $BUILT " == *" chromebook_veyron "* ]]; then
+              echo "**veyron** needs an SD card, it does not boot from USB. The image is set up for most mighty models. Other models, and also the Edugear M series, need another boot loader on the first partition, see [Boot loader for veyron](https://github.com/${REPO}#boot-loader-for-veyron)."
+              echo
+            fi
             if [[ -n "$SPLIT" ]]; then
               echo "Images larger than GitHub's 2 GiB file limit come in parts (\`.img.xz.part00\`, \`.part01\`, ...) - download all parts of an image and join them first: $(echo $SPLIT | sed 's/ /, /g')"
               echo

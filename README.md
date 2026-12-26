@@ -33,7 +33,7 @@ Proposed order (see `configs/systems.conf`):
 | `chromebook_oak` | aarch64 | supported | |
 | `chromebook_corsola` | aarch64 | wip | |
 | `chromebook_x86_uefi` | x86_64 | supported | |
-| `chromebook_veyron` | armv7l | supported | suggested 32-bit example; may need 32-bit ARM emulation |
+| `chromebook_veyron` | armv7l | supported | 32-bit; SD card only; boot-tested here (Edugear M series - mighty), see [below](#boot-loader-for-veyron) |
 
 "Upstream" is the system's status in velvet-os/imagebuilder (wip = work
 in progress there). Every listed system can be built from the workflow
@@ -90,6 +90,53 @@ firmware booted from it - try another USB stick, port or an SD card.
 Large USB 3 sticks are the usual suspects. See velvet-os's readme for each
 system (`systems/<system>/readme.md` in velvet-os/imagebuilder) for
 supported devices and known issues.
+
+## Boot loader for veyron
+
+The veyron image boots from an SD card, not from USB. It comes with the
+u-boot for jerry on the first partition, and with mighty as the default in
+the boot menu. That fits most mighty models. The others need a change after
+writing the image:
+
+| Model | u-boot | Boot menu |
+|---|---|---|
+| Edugear M series (mighty) | `minnie` | `mighty`, no change |
+| other mighty | `jerry`, no change | `mighty`, no change |
+| jaq | `jerry`, no change | `jaq` |
+| jerry | `jerry`, no change | `jerry` |
+| Asus C201 (speedy) | `speedy` | `speedy` |
+| Asus C100 (minnie) | `minnie` | `minnie` |
+
+Only the Edugear M series was tested here, the others are from velvet-os's
+[veyron readme](https://github.com/velvet-os/imagebuilder/blob/main/systems/chromebook_veyron/readme.md),
+which also lists more devices.
+
+Take the card out after writing it, put it back in, and check its name with
+`lsblk`. For the u-boot, here for the Edugear M series:
+
+```bash
+sudo mount /dev/sdX3 /mnt
+sudo dd if=/mnt/extra/uboot.kpart.cbr-minnie of=/dev/sdX1 conv=fsync
+```
+
+Only if the boot menu needs a change, here for speedy:
+
+```bash
+sudo sed -i -e 's/^DEFAULT/#DEFAULT/' -e 's/^#DEFAULT linux-speedy$/DEFAULT linux-speedy/' /mnt/extlinux/extlinux.conf
+```
+
+At the end:
+
+```bash
+sudo umount /mnt
+```
+
+In a card reader which shows the card as `mmcblk0`, the partitions are
+`mmcblk0p1` and `mmcblk0p3`.
+
+If Linux is already installed on the internal drive, u-boot starts that one
+first. To start the SD card, press space during the countdown and type
+`run bootcmd_mmc1` (tested with the u-boot for minnie).
 
 ## License
 
