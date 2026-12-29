@@ -41,7 +41,7 @@ form (one system, or `all` with one job per system). All systems are
 also built monthly (1st of the month, forky) and published as a release.
 A manual run on `main` with velvet-os/imagebuilder can be published by
 ticking "publish" - e.g. a newer image for one board; other manual runs
-(`next`, imagebuilder forks) are never published.
+(`next`, imagebuilder forks, other kernels) are never published.
 
 Releases come in two kinds, kept apart so one never pushes out the other:
 
@@ -90,6 +90,48 @@ firmware booted from it - try another USB stick, port or an SD card.
 Large USB 3 sticks are the usual suspects. See velvet-os's readme for each
 system (`systems/<system>/readme.md` in velvet-os/imagebuilder) for
 supported devices and known issues.
+
+## Using another kernel
+
+Images come with the kernel that velvet-os uses. A manual run can use
+another one, for example to test a newer kernel. Two fields in the workflow
+form choose it:
+
+| Field | Fill in |
+|---|---|
+| `kernel_repo` | the repository with the kernel releases, as `owner/name`. It starts with `unixabg/chromebook-kernel-builder`; a fork of it, or any other public repository, works too |
+| `kernel_release` | empty: the kernel velvet-os uses. `latest`: the newest release with a kernel for the system. Or the tag of one release |
+
+- `latest` works for one system or for `all`. Every system takes the newest
+  release that has its kernel, so the 64-bit and the 32-bit systems can take
+  theirs from different releases. Prereleases are skipped, they need their
+  tag.
+- A tag works for one system at a time.
+- `chromebook_x86_uefi` always has Debian's own kernel.
+
+`latest` needs file names like those of chromebook-kernel-builder, with the
+kernel family in them (the KERNEL column in `configs/systems.conf`, e.g.
+`linux-<version>-velvet-mt81xx-<date>.tar.gz`). With a tag, a release
+with a single `.tar.gz` works too, whatever its name - for example
+hexdump0815's releases:
+
+| Field | Example |
+|---|---|
+| `kernel_repo` | `hexdump0815/linux-mainline-mediatek-mt81xx-kernel` |
+| `kernel_release` | `6.18.66-stb-cbm+` |
+
+The archive needs the same files as chromebook-kernel-builder's:
+`boot/Image-<version>` (`boot/zImage-<version>` for 32-bit),
+`boot/dtb-<version>/`, `lib/modules/<version>/`, and for the 64-bit
+Chromebooks also `boot/vmlinux.kpart-<version>`. The build stops if
+something is missing, or if the finished image has any other kernel.
+
+These images have the kernel version in their name, and the manifest says
+where the kernel is from. They are downloads on the run's page and are
+never published as a release.
+
+> A kernel has full control of the machine. Only use one from a repository
+> you trust.
 
 ## Boot loader for veyron
 

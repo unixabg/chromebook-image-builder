@@ -31,7 +31,7 @@ scripts/create-image.sh <system> <arch> <release>   # partition a loop image, co
 ## Proposed design
 
 ```
-workflow_dispatch (system, release, imagebuilder repo and ref) or monthly schedule
+workflow_dispatch (system, release, imagebuilder repo and ref, kernel) or monthly schedule
         |
         v
   runner matching the system's arch (configs/systems.conf)
@@ -39,6 +39,7 @@ workflow_dispatch (system, release, imagebuilder repo and ref) or monthly schedu
         |  1. checkout this repo
         |  2. clone velvet-os/imagebuilder (or a fork) at the chosen ref (default: main)
         |  3. sudo scripts/prepare.sh
+        |     (only if another kernel was asked for: download, check, and use it)
         |  4. sudo scripts/get-files.sh   <system> <arch> <release>
         |  5. sudo scripts/create-fs.sh   <system> <arch> <release>
         |  6. sudo scripts/create-image.sh <system> <arch> <release>
@@ -75,11 +76,12 @@ Principles:
 Stage 1: the kernels the imagebuilder already fetches (hexdump0815's
 releases) - no changes needed.
 
-Stage 2 (optional): use chromebook-kernel-builder releases instead, e.g.
+Stage 2 (optional, for manual runs): use a kernel from the releases of
+chromebook-kernel-builder, a fork of it, or another repository instead, e.g.
 for testing a newer kernel. Their tarballs hold the same files
 (`/boot/Image-<kver>` or `zImage-<kver>`, `dtb-<kver>/`, `vmlinux.kpart-<kver>`,
-`/lib/modules/<kver>`), so only the download URL in `get-files.sh` differs.
-This needs a way to pass a kernel URL to the imagebuilder (open question 4).
+`/lib/modules/<kver>`), so only the download in `get-files.sh` differs
+(decision 4).
 
 ## Decisions and open questions
 
@@ -121,23 +123,32 @@ Decisions agreed with hexdump0815 in issue #1.
    in the build uses snaps), and stops with a clear message if loop0 is
    still busy. An optional upstream change to `losetup --find --show`
    would remove the need for this.
-4. **Kernel override - decided, to be added:** each system's `get-files.sh`
-   sets the kernel release in a variable and downloads it from
-   hexdump0815's release pages, e.g. kukui:
+4. **Kernel override - decided, added:** each system's `get-files.sh`
+   downloads its kernel from hexdump0815's release pages, with one line:
 
    ```
-   chromebook_kukui_release_version="6.18.66-stb-cbm%2B"
-   wget .../releases/download/${chromebook_kukui_release_version}/${chromebook_kukui_release_version}.tar.gz
+   wget -v https://.../<release>.tar.gz -O ${DOWNLOAD_DIR}/kernel-chromebook_kukui-${2}.tar.gz
    ```
 
-   An optional workflow input will replace the value of that variable in
-   the cloned `get-files.sh` before it runs, to test other kernels
-   released by hexdump0815. The variable's name differs per system
-   (corsola: `chromebook_corsola_chromeos_release_version`), so the
-   workflow looks for the first uncommented `*_release_version=` line.
-   Other changes to fit the automated builds better can follow step by
-   step; an optional kernel URL in `get-files.sh` (for
-   chromebook-kernel-builder kernels) is one possibility for later.
+   The form's `kernel_repo` and `kernel_release` fields choose another
+   kernel (see the README, "Using another kernel"). First agreed for other
+   kernels released by hexdump0815; it now takes any public repository, so
+   that forks of chromebook-kernel-builder can use their own.
+
+   - The plan job finds the archive for each system
+     (`scripts/find_kernel.sh`), with the kernel family from
+     `configs/systems.conf`. A wrong tag stops the run before anything is
+     built.
+   - The build job downloads the archive, checks it, and changes that one
+     line in the cloned `get-files.sh` to copy it (`scripts/use_kernel.sh`).
+     Everything else in the imagebuilder stays as it is.
+   - The boot check also makes sure that the image has this kernel and no
+     other.
+   - Without `kernel_release`, so also in the monthly build, nothing
+     changes. Images with another kernel are never published.
+
+   An optional kernel URL in the imagebuilder itself would remove the need
+   to change that line; one possibility for later.
 5. **imagebuilder.conf - decided:** the defaults, without `PARTUUID_ROOT`.
    It may make sense later (a test image on USB next to an installed
    velvet-os has two partitions with the same root label), but for now

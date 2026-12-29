@@ -38,8 +38,16 @@ on:
         description: 'imagebuilder branch, tag or commit in that repository'
         required: true
         default: 'main'
+      kernel_repo:
+        description: 'kernel repository (owner/name) - only used if kernel_release is filled in'
+        required: false
+        default: 'unixabg/chromebook-kernel-builder'
+      kernel_release:
+        description: 'kernel to use: empty for the one velvet-os uses, latest, or a release tag of kernel_repo (one system only)'
+        required: false
+        default: ''
       publish:
-        description: 'Publish as a release (only on main with velvet-os/imagebuilder; the monthly build always publishes)'
+        description: 'Publish as a release (only on main with velvet-os/imagebuilder and its own kernels; the monthly build always publishes)'
         type: boolean
         default: false
   # Monthly build of all systems with that day's Debian packages (1st of
@@ -56,6 +64,8 @@ env:
   RELEASE_INPUT: ${{ github.event.inputs.release || 'forky' }}
   IB_REF_INPUT:  ${{ github.event.inputs.imagebuilder_ref || 'main' }}
   IB_REPO_INPUT: ${{ github.event.inputs.imagebuilder_repo || 'velvet-os/imagebuilder' }}
+  KERNEL_REPO_INPUT:    ${{ github.event.inputs.kernel_repo }}
+  KERNEL_RELEASE_INPUT: ${{ github.event.inputs.kernel_release }}
 
 jobs:
   plan:
@@ -79,9 +89,28 @@ jobs:
           fi
           echo "Form and configs/systems.conf list the same $(echo "$CONF" | wc -l) systems"
 
+      # The form is often filled in on a phone: ignore spaces around the
+      # kernel fields, and accept Latest for latest.
+      - name: Read the kernel fields
+        run: |
+          KERNEL_REPO=$(echo "$KERNEL_REPO_INPUT" | tr -d '[:space:]')
+          KERNEL_RELEASE=$(echo "$KERNEL_RELEASE_INPUT" | tr -d '[:space:]')
+          [[ "${KERNEL_RELEASE,,}" != "latest" ]] || KERNEL_RELEASE=latest
+          if [[ -z "$KERNEL_RELEASE" ]]; then
+            echo "Using the kernels velvet-os/imagebuilder uses"
+            if [[ -n "$KERNEL_REPO" && "$KERNEL_REPO" != "unixabg/chromebook-kernel-builder" ]]; then
+              echo "::notice::kernel_repo is not used, because kernel_release is empty - fill in latest or a release tag"
+            fi
+          else
+            echo "Using kernels from $KERNEL_REPO, release: $KERNEL_RELEASE"
+          fi
+          echo "KERNEL_REPO=$KERNEL_REPO" >> "$GITHUB_ENV"
+          echo "KERNEL_RELEASE=$KERNEL_RELEASE" >> "$GITHUB_ENV"
+
       # Releases come from the monthly build, or from a manual run on main
       # with velvet-os/imagebuilder when "publish" is ticked. Images from
-      # next, other branches or an imagebuilder fork are never published.
+      # next, other branches or an imagebuilder fork, and images with another
+      # kernel, are never published.
       - name: Decide whether to publish
         id: publish
         env:
@@ -98,6 +127,8 @@ jobs:
               echo "::notice::not publishing: releases are only made from main (this run is on ${REF#refs/heads/})"
             elif [[ "$IB_REPO_INPUT" != "velvet-os/imagebuilder" ]]; then
               echo "::notice::not publishing: releases are only made with velvet-os/imagebuilder (this run uses $IB_REPO_INPUT)"
+            elif [[ -n "$KERNEL_RELEASE" ]]; then
+              echo "::notice::not publishing: images with another kernel are never published (this run uses $KERNEL_RELEASE from $KERNEL_REPO)"
             else
               PUBLISH=true
               echo "Publishing requested - the images will be published as a release"
@@ -109,15 +140,22 @@ jobs:
 
       - name: Read configs/systems.conf
         id: lookup
+        env:
+          GH_TOKEN: ${{ github.token }}
         run: |
           ROWS=$(grep -v '^\s*#' configs/systems.conf | grep .)
           if [[ "$SYSTEM_INPUT" != "all" ]]; then
             ROWS=$(echo "$ROWS" | grep "^${SYSTEM_INPUT}|" || true)
             [[ -n "$ROWS" ]] || { echo "ERROR: system '$SYSTEM_INPUT' not in configs/systems.conf"; exit 1; }
           fi
+          # a tag names one release, and that has kernels for some systems only
+          if [[ "$SYSTEM_INPUT" == "all" && -n "$KERNEL_RELEASE" && "$KERNEL_RELEASE" != "latest" ]]; then
+            echo "ERROR: with all systems kernel_release can only be latest - for the release $KERNEL_RELEASE choose one system"
+            exit 1
+          fi
           INCLUDE="["
-          while IFS='|' read -r SYSTEM ARCH RUNNER UPSTREAM; do
-            if [[ -z "$UPSTREAM" ]]; then
+          while IFS='|' read -r SYSTEM ARCH RUNNER UPSTREAM KERNEL; do
+            if [[ -z "$KERNEL" ]]; then
               echo "ERROR: row for '$SYSTEM' in configs/systems.conf has missing columns"
               exit 1
             fi
@@ -125,8 +163,19 @@ jobs:
             if [[ "$UPSTREAM" == "wip" ]]; then
               echo "::notice::$SYSTEM is work in progress in velvet-os/imagebuilder - expect rough edges"
             fi
+            FOUND='{}'
+            if [[ -n "$KERNEL_RELEASE" && "$KERNEL" == "-" ]]; then
+              if [[ "$SYSTEM_INPUT" != "all" ]]; then
+                echo "ERROR: $SYSTEM uses Debian's own kernel, it can not use another one - leave kernel_release empty"
+                exit 1
+              fi
+              echo "  kernel: Debian's own"
+            elif [[ -n "$KERNEL_RELEASE" ]]; then
+              FOUND=$(scripts/find_kernel.sh "$KERNEL_REPO" "$KERNEL_RELEASE" "$KERNEL")
+              echo "  kernel: $(jq -r '.name + " from release " + .tag' <<< "$FOUND")"
+            fi
             [[ "$INCLUDE" == "[" ]] || INCLUDE+=","
-            INCLUDE+="{\"system\":\"$SYSTEM\",\"arch\":\"$ARCH\",\"runner\":\"$RUNNER\",\"upstream\":\"$UPSTREAM\"}"
+            INCLUDE+="{\"system\":\"$SYSTEM\",\"arch\":\"$ARCH\",\"runner\":\"$RUNNER\",\"upstream\":\"$UPSTREAM\",\"kernel\":$FOUND}"
           done <<< "$ROWS"
           INCLUDE+="]"
           echo "matrix={\"include\":${INCLUDE}}" >> "$GITHUB_OUTPUT"
@@ -144,6 +193,13 @@ jobs:
       UPSTREAM: ${{ matrix.upstream }}
       RELEASE:  ${{ github.event.inputs.release || 'forky' }}
     steps:
+      # only for scripts/use_kernel.sh
+      - name: Check out this repository
+        if: matrix.kernel.url
+        uses: actions/checkout@v4
+        with:
+          path: builder
+
       - name: Clone imagebuilder
         env:
           REPO: ${{ env.IB_REPO_INPUT }}
@@ -201,6 +257,18 @@ jobs:
         working-directory: imagebuilder
         run: sudo scripts/prepare.sh
 
+      # Another kernel was asked for: check it, and have get-files.sh take
+      # it instead of downloading hexdump0815's.
+      - name: Use another kernel
+        if: matrix.kernel.url
+        env:
+          URL:    ${{ matrix.kernel.url }}
+          DIGEST: ${{ matrix.kernel.digest }}
+        run: |
+          KVER=$(sudo builder/scripts/use_kernel.sh imagebuilder "$SYSTEM" "$ARCH" "$URL" "$DIGEST")
+          echo "kernel version: $KVER"
+          echo "OTHER_KVER=$KVER" >> "$GITHUB_ENV"
+
       - name: get-files.sh
         working-directory: imagebuilder
         run: sudo scripts/get-files.sh "$SYSTEM" "$ARCH" "$RELEASE"
@@ -242,6 +310,17 @@ jobs:
             echo "::error::the boot partition has no kernel (*Image-* or vmlinuz-*) - the image would not boot"
             FAIL=1
           fi
+          # another kernel was asked for: it must be the only one in the image
+          if [[ -n "${OTHER_KVER:-}" ]]; then
+            ON_BOOT=$(sudo find "$MNT" -maxdepth 1 -type f \( -name '*Image-*' -o -name 'vmlinuz-*' \) -printf '%f\n' | sed -E 's/^([a-zA-Z]*Image|vmlinuz)-//' | sort -u | xargs)
+            MODULES=$(ls /compile/local/imagebuilder-root/usr/lib/modules | xargs)
+            if [[ "$ON_BOOT" == "$OTHER_KVER" && "$MODULES" == "$OTHER_KVER" ]]; then
+              echo "the image has the kernel asked for: $OTHER_KVER"
+            else
+              echo "::error::the image should have kernel $OTHER_KVER only, but has '$ON_BOOT' with modules for '$MODULES'"
+              FAIL=1
+            fi
+          fi
           # grub based systems (x86_uefi): grub.cfg must have a linux entry
           if sudo test -f "$MNT/grub/grub.cfg"; then
             if sudo grep -qE '^[[:space:]]*linux(efi)?[[:space:]]' "$MNT/grub/grub.cfg"; then
@@ -254,6 +333,10 @@ jobs:
           exit $FAIL
 
       - name: Compress image and write manifest
+        env:
+          KERNEL_REPO: ${{ env.KERNEL_REPO_INPUT }}
+          KERNEL_TAG:  ${{ matrix.kernel.tag }}
+          KERNEL_FILE: ${{ matrix.kernel.name }}
         run: |
           IMG="/compile/local/imagebuilder-diskimage/${SYSTEM}-${ARCH}-${RELEASE}.img"
           [[ -f "$IMG" ]] || { echo "ERROR: $IMG not found"; exit 1; }
@@ -261,6 +344,10 @@ jobs:
           # images from a fork carry the fork's owner, e.g. ...-ib<commit>-unixabg
           if [[ "$IB_REPO_INPUT" != "velvet-os/imagebuilder" ]]; then
             NAME="${NAME}-${IB_REPO_INPUT%%/*}"
+          fi
+          # images with another kernel carry its version
+          if [[ -n "${OTHER_KVER:-}" ]]; then
+            NAME="${NAME}-kernel-${OTHER_KVER}"
           fi
           mkdir -p output
           sudo chmod a+r "$IMG"
@@ -277,6 +364,9 @@ jobs:
             echo "release:      $RELEASE"
             echo "imagebuilder: ${IB_REPO_INPUT} ${IB_COMMIT}"
             echo "kernel:       ${KERNELS}"
+            if [[ -n "${OTHER_KVER:-}" ]]; then
+              echo "kernel from:  $(echo "$KERNEL_REPO" | tr -d '[:space:]') ${KERNEL_TAG} ${KERNEL_FILE}"
+            fi
             echo "built:        $(date -u +%Y-%m-%dT%H:%MZ) run ${{ github.run_id }}"
           } > "output/${NAME}.manifest.txt"
           ( cd output && sha256sum "${NAME}.img.xz" > "${NAME}.img.xz.sha256" )
