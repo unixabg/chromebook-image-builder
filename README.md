@@ -60,6 +60,12 @@ GitHub's build machines, not the image's operating system.
    on the **Releases** page (published by the monthly build). Images from
    a manual run are downloads on that run's page instead
    (`<system>-<arch>-<release>-<date>-ib<commit>.zip` - unzip it first).
+   GitHub only gives those to signed-in users, so `wget` with the link
+   gets a 404. Use a browser that is signed in, or GitHub's `gh` tool, which
+   also unzips it (the number is in the address of the run's page):
+   ```bash
+   gh run download <number> -R unixabg/chromebook-image-builder
+   ```
 2. Images larger than GitHub's 2 GiB file limit come in parts on the
    release (`.img.xz.part00`, `.part01`, ...): download all parts and join
    them first. The test keeps the command from emptying a whole `.img.xz`
@@ -129,6 +135,13 @@ something is missing, or if the finished image has any other kernel.
 These images have the kernel version in their name, and the manifest says
 where the kernel is from. They are downloads on the run's page and are
 never published as a release.
+
+Tested here with `latest` from chromebook-kernel-builder (December 2026):
+
+| Device | System | Kernel | Started from |
+|---|---|---|---|
+| HP Chromebook 11MK G9 EE (esche) | `chromebook_kukui` | 6.18.71 | USB stick |
+| Edugear M series (mighty) | `chromebook_veyron` | 6.12.123 | SD card |
 
 > A kernel has full control of the machine. Only use one from a repository
 > you trust.
